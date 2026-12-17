@@ -159,7 +159,25 @@ a { color: inherit; text-decoration: none; }
 .sync-label { color: var(--muted); font-size: 10px; display: flex; align-items: center; gap: 7px; padding-bottom: 3px; }
 .sync-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 9px rgba(197,242,122,.45); animation: status-glow 2.4s ease-in-out infinite; }
 
+.quiet-hours-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 13px;
+  padding: 11px 13px;
+  border: 1px solid #494330;
+  border-radius: 6px;
+  color: #c6bd9d;
+  background: rgba(205, 171, 100, .06);
+  font-size: 10px;
+  line-height: 1.55;
+  animation: content-rise .3s both;
+}
+.quiet-hours-notice strong { color: #f0dda7; margin-right: 4px; }
+.quiet-moon { color: #e5c779; font-size: 17px; }
+
 .slot-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 13px; }
+.window-caption { margin: -5px 0 12px; color: #89968c; font-size: 10px; line-height: 1.5; }
 .filter-chip {
   display: inline-flex;
   align-items: center;

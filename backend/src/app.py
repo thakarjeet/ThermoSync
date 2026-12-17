@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 
 CHECK_IN_GRACE_MINUTES = 3
-DEFAULT_REHEAT_GAP_MINUTES = 5
+DEFAULT_REHEAT_GAP_MINUTES = 2
 _STATE_LOCK = threading.RLock()
 _SERVER_SLOTS = None
 _ALLOWED_SLOT_STATUSES = {

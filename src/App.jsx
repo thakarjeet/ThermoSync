@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  generateDailySlots,
+  getUpcomingWindow,
+  REHEAT_COOLDOWN_MINUTES,
+  SLOT_DURATION_MINUTES,
+  UPCOMING_WINDOW_SIZE
+} from "./schedule.js";
 
 const STORAGE_KEY = "thermasync-slots-v1";
 const OWNED_BOOKINGS_KEY = "thermasync-my-bookings-v1";
@@ -8,45 +15,15 @@ const GEYSERS = [
   { id: "wing-b", name: "South Wing", location: "Block B · Ground floor" }
 ];
 
-function makeInitialSlots() {
-  const now = new Date();
-  const firstStart = new Date(now);
-  firstStart.setSeconds(0, 0);
-  const roundedMinutes = Math.ceil((firstStart.getMinutes() + 6) / 15) * 15;
-  firstStart.setMinutes(roundedMinutes);
-
-  return GEYSERS.flatMap((geyser) =>
-    Array.from({ length: 6 }, (_, index) => {
-      const start = new Date(firstStart.getTime() + index * 15 * 60 * 1000);
-      const end = new Date(start.getTime() + 10 * 60 * 1000);
-      return {
-        id: `${geyser.id}-${start.getTime()}`,
-        geyserId: geyser.id,
-        startAt: start.toISOString(),
-        endAt: end.toISOString(),
-        status: "available",
-        bookingCode: null,
-        bookedAt: null,
-        checkInDeadline: null
-      };
-    })
-  );
-}
-
 function loadSlots() {
+  let savedSlots = [];
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (
-      Array.isArray(saved) &&
-      saved.length > 0 &&
-      saved.some((slot) => new Date(slot.endAt) > new Date())
-    ) {
-      return saved;
-    }
+    if (Array.isArray(saved)) savedSlots = saved;
   } catch (error) {
-    console.warn("Could not read the saved demo schedule; starting a fresh one.", error);
+    console.warn("Could not read the saved demo schedule; generating today's schedule.", error);
   }
-  return makeInitialSlots();
+  return generateDailySlots(new Date(), GEYSERS, savedSlots);
 }
 
 function loadOwnedBookings() {
@@ -126,7 +103,9 @@ function App() {
 
   const refreshExpiry = useCallback(async () => {
     try {
-      const result = await postAction("expire", slotsRef.current);
+      const schedule = generateDailySlots(new Date(), GEYSERS, slotsRef.current);
+      saveSlots(schedule);
+      const result = await postAction("expire", schedule);
       saveSlots(result.slots);
       setBackendOnline(true);
       setLastUpdated(new Date());
@@ -160,40 +139,50 @@ function App() {
     [selectedGeyser, slots]
   );
 
+  const upcomingSlots = useMemo(
+    () => todaysSlots.filter((slot) => new Date(slot.endAt).getTime() > clock),
+    [clock, todaysSlots]
+  );
+
+  const upcomingWindow = useMemo(
+    () => getUpcomingWindow(todaysSlots, clock),
+    [clock, todaysSlots]
+  );
+
   const summary = useMemo(() => {
-    const available = todaysSlots.filter(
+    const available = upcomingWindow.filter(
       (slot) => slot.status === "available" && new Date(slot.startAt) > clock
     ).length;
-    const booked = todaysSlots.filter(
+    const booked = upcomingWindow.filter(
       (slot) => slot.status === "booked" || slot.status === "checked_in"
     ).length;
-    const mine = todaysSlots.filter(
+    const mine = upcomingWindow.filter(
       (slot) =>
         ownedBookings[slot.id] &&
         ownedBookings[slot.id] === slot.bookingCode &&
         (slot.status === "booked" || slot.status === "checked_in")
     ).length;
     return { available, booked, mine };
-  }, [clock, ownedBookings, todaysSlots]);
+  }, [clock, ownedBookings, upcomingWindow]);
 
   const filteredSlots = useMemo(() => {
     if (slotFilter === "available") {
-      return todaysSlots.filter(
+      return upcomingWindow.filter(
         (slot) =>
           slot.status === "available" &&
           new Date(slot.startAt).getTime() > clock
       );
     }
     if (slotFilter === "mine") {
-      return todaysSlots.filter(
+      return upcomingWindow.filter(
         (slot) =>
           ownedBookings[slot.id] &&
           ownedBookings[slot.id] === slot.bookingCode &&
           (slot.status === "booked" || slot.status === "checked_in")
       );
     }
-    return todaysSlots;
-  }, [clock, ownedBookings, slotFilter, todaysSlots]);
+    return upcomingWindow;
+  }, [clock, ownedBookings, slotFilter, upcomingWindow]);
 
   async function handleAction(action, slot) {
     setBusySlot(slot.id);
@@ -235,6 +224,7 @@ function App() {
   }
 
   const currentGeyser = GEYSERS.find((geyser) => geyser.id === selectedGeyser);
+  const quietHours = new Date(clock).getHours() >= 1 && new Date(clock).getHours() < 5;
 
   return (
     <main className="app-shell">
@@ -276,7 +266,7 @@ function App() {
           </p>
           <div className="hero-footnote">
             <span className="temperature-icon" aria-hidden="true">°</span>
-            <span>10-minute sessions <i /> 5-minute reheating gap</span>
+            <span>{SLOT_DURATION_MINUTES}-minute sessions <i /> {REHEAT_COOLDOWN_MINUTES}-minute cooldown</span>
           </div>
         </div>
         <div className="hero-art" aria-hidden="true">
@@ -327,7 +317,7 @@ function App() {
 
         <div className="slots-heading">
           <div>
-            <h3>Available sessions</h3>
+            <h3>Next sessions</h3>
             <p>{summary.available} open <span>·</span> {summary.booked} reserved</p>
           </div>
           <div className="sync-label">
@@ -338,9 +328,16 @@ function App() {
           </div>
         </div>
 
+        {quietHours && (
+          <div className="quiet-hours-notice" role="status">
+            <span className="quiet-moon" aria-hidden="true">☾</span>
+            <span><strong>Quiet hours are active.</strong> Geyser sessions pause from 1:00 AM to 5:00 AM; bookings reopen at 5:00 AM.</span>
+          </div>
+        )}
+
         <div className="slot-filters" role="tablist" aria-label="Filter sessions">
           {[
-            { id: "all", label: "All sessions", count: todaysSlots.length },
+            { id: "all", label: "Next sessions", count: upcomingWindow.length },
             { id: "available", label: "Available", count: summary.available },
             { id: "mine", label: "My reservations", count: summary.mine }
           ].map((filter) => (
@@ -355,6 +352,12 @@ function App() {
             </button>
           ))}
         </div>
+
+        {upcomingSlots.length > UPCOMING_WINDOW_SIZE && (
+          <p className="window-caption">
+            Showing the next {UPCOMING_WINDOW_SIZE} of {upcomingSlots.length} upcoming sessions. The 11th enters when the first session ends.
+          </p>
+        )}
 
         {notice && (
           <div className={`notice ${notice.kind}`} role="status">
@@ -384,7 +387,7 @@ function App() {
               <article className={`slot-card ${!isAvailable ? "not-available" : ""}`} key={slot.id}>
                 <div className="slot-time">
                   <strong>{formatTime(slot.startAt)}</strong>
-                  <span>{formatTime(slot.endAt)} <i /> 10 min</span>
+                  <span>{formatTime(slot.endAt)} <i /> {SLOT_DURATION_MINUTES} min</span>
                 </div>
                 <div className="slot-info">
                   <span className={`slot-state ${isAvailable ? "open" : slot.status}`}>
@@ -453,7 +456,7 @@ function App() {
                 {slotFilter === "mine"
                   ? "No reservations yet"
                   : slotFilter === "available"
-                    ? "No open sessions right now"
+                    ? "No open sessions in this window"
                     : "No sessions scheduled"}
               </strong>
               <span>
@@ -472,7 +475,7 @@ function App() {
 
         <div className="booking-note">
           <span className="note-icon" aria-hidden="true">i</span>
-          <p><strong>Good to know</strong> Check in within 3 minutes of your slot start or it may be released for someone else. Please leave a 5-minute reheating gap between sessions.</p>
+          <p><strong>Good to know</strong> Check in within 3 minutes of your slot start or it may be released for someone else. Please allow a {REHEAT_COOLDOWN_MINUTES}-minute cooldown between sessions.</p>
         </div>
         <p className="location-caption"><span aria-hidden="true">⌖</span> {currentGeyser.location} <i /> Schedule refreshes automatically</p>
       </section>

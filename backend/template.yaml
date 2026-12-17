@@ -10,9 +10,9 @@ Globals:
 Parameters:
   ReheatingGapMinutes:
     Type: Number
-    Default: 5
+    Default: 2
     MinValue: 0
-    Description: Required reheating interval between bookings for each geyser.
+    Description: Required cooldown interval between sessions for each geyser.
 
 Resources:
   ThermaSyncApi:
