@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 
 CHECK_IN_GRACE_MINUTES = 3
-DEFAULT_REHEAT_GAP_MINUTES = 5
+DEFAULT_REHEAT_GAP_MINUTES = 2
 _STATE_LOCK = threading.RLock()
 _SERVER_SLOTS = None
 _ALLOWED_SLOT_STATUSES = {
@@ -147,11 +147,13 @@ def _book(slots, slot_id, now, student_id=None, reheating_gap_minutes=None):
                 continue
             if other.get("status") not in ("booked", "checked_in"):
                 continue
+            other_start = _parse_time(other.get("startAt"))
             other_end = _parse_time(other.get("endAt"))
-            if other_end + timedelta(minutes=gap) > start:
+            gap_delta = timedelta(minutes=gap)
+            if start < other_end + gap_delta and end + gap_delta > other_start:
                 raise ApiError(
                     409,
-                    f"This geyser needs a {gap}-minute reheating gap after another reservation.",
+                    f"That time is too close to another reservation. Leave a {gap}-minute reheating gap before and after each session.",
                 )
 
         booked_at = now.isoformat()

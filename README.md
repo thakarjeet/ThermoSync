@@ -1,10 +1,13 @@
 # ThermaSync
 
-ThermaSync helps hostel residents reserve short hot-water sessions instead of waiting in a queue. The demo has two sample geysers, 10-minute sessions, a 5-minute reheating gap, booking codes, check-in, and automatic no-show expiry.
+ThermaSync helps hostel residents reserve hot-water sessions instead of waiting in a queue. The demo has two sample geysers, 20-minute sessions with a 2-minute cooldown, booking codes, check-in, and automatic no-show expiry. Sessions are generated for the whole local calendar day from midnight to 1 AM and from 5 AM to midnight; there are no bookings during 1–5 AM quiet hours. The interface shows the next 10 sessions for the selected geyser, with the window advancing as sessions end.
 
 ## What this version does
 
 - Shows upcoming sample sessions for two geysers.
+- Generates the full daily schedule automatically, leaving the 1–5 AM quiet-hours window empty.
+- Schedules 20-minute sessions at 22-minute intervals to leave a 2-minute cooldown.
+- Limits the visible list to the next 10 sessions and brings the 11th into view when the first session ends.
 - Filters the schedule by all sessions, available sessions, and reservations made in this browser.
 - Sends booking, check-in, cancellation, and expiry actions through an AWS SAM local Lambda API.
 - Blocks a slot that is already reserved in the current browser's saved schedule.
@@ -49,6 +52,12 @@ With Python 3 installed:
 python -m unittest discover -s backend\tests
 ```
 
+Run the client-side schedule tests with Node.js:
+
+```powershell
+node --test src\schedule.test.js
+```
+
 ## Team workflow
 
 - UI: work on `src\App.jsx` and `src\styles.css`.
@@ -65,7 +74,9 @@ Create a feature branch for each change and merge it into `main` after review. N
 4. Cancel a future reservation and show that the slot becomes available again.
 5. Explain that check-in becomes available at the reserved session time; then demonstrate check-in with a session whose time has arrived.
 6. Try to reserve the same slot again and show that the API rejects it.
-7. Explain the three-minute check-in window and five-minute reheating gap.
+7. Explain the three-minute check-in window, 20-minute session duration, and two-minute cooldown.
 8. Show SAM running the Lambda locally and say clearly that this build is not deployed.
 
 For the event submission, list the coding assistants used, credit outside code/assets, publish the repository, and provide a YouTube demo under three minutes. Confirm the final deadline and submission form on the event page.
+
+After changing backend configuration, rebuild and restart the local SAM API so it uses the updated settings.

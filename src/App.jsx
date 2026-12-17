@@ -15,6 +15,13 @@ import {
   ThermometerSnowflake,
   Activity
 } from "lucide-react";
+import {
+  generateDailySlots,
+  getUpcomingWindow,
+  REHEAT_COOLDOWN_MINUTES,
+  SLOT_DURATION_MINUTES,
+  UPCOMING_WINDOW_SIZE
+} from "./schedule.js";
 
 const STORAGE_KEY = "thermasync-slots-v2";
 const OWNED_BOOKINGS_KEY = "thermasync-my-bookings-v2";
@@ -25,45 +32,15 @@ const GEYSERS = [
   { id: "wing-b", name: "South Wing", location: "Block B · Ground floor", temp: "72°C" }
 ];
 
-function makeInitialSlots() {
-  const now = new Date();
-  const firstStart = new Date(now);
-  firstStart.setSeconds(0, 0);
-  const roundedMinutes = Math.ceil((firstStart.getMinutes() + 6) / 15) * 15;
-  firstStart.setMinutes(roundedMinutes);
-
-  return GEYSERS.flatMap((geyser) =>
-    Array.from({ length: 6 }, (_, index) => {
-      const start = new Date(firstStart.getTime() + index * 15 * 60 * 1000);
-      const end = new Date(start.getTime() + 10 * 60 * 1000);
-      return {
-        id: `${geyser.id}-${start.getTime()}`,
-        geyserId: geyser.id,
-        startAt: start.toISOString(),
-        endAt: end.toISOString(),
-        status: "available",
-        bookingCode: null,
-        bookedAt: null,
-        checkInDeadline: null
-      };
-    })
-  );
-}
-
 function loadSlots() {
+  let savedSlots = [];
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (
-      Array.isArray(saved) &&
-      saved.length > 0 &&
-      saved.some((slot) => new Date(slot.endAt) > new Date())
-    ) {
-      return saved;
-    }
+    if (Array.isArray(saved)) savedSlots = saved;
   } catch (error) {
-    console.warn("Could not read saved schedule, resetting.", error);
+    console.warn("Could not read the saved demo schedule; generating today's schedule.", error);
   }
-  return makeInitialSlots();
+  return generateDailySlots(new Date(), GEYSERS, savedSlots);
 }
 
 function loadOwnedBookings() {
@@ -110,9 +87,12 @@ async function postAction(action, slots, slotId, bookingCode) {
     payload = {};
   }
   if (!response.ok) {
-    throw new Error(
-      payload.message || `Local API returned HTTP ${response.status}. Check that SAM is running.`
+    const error = new Error(
+      payload.message ||
+      `Local API returned HTTP ${response.status}. Check that SAM is running on port 3001.`
     );
+    error.status = response.status;
+    throw error;
   }
   if (!payload || !Array.isArray(payload.slots)) {
     throw new Error("Local API returned an invalid response.");
@@ -140,7 +120,9 @@ export default function App() {
 
   const refreshExpiry = useCallback(async () => {
     try {
-      const result = await postAction("expire", slotsRef.current);
+      const schedule = generateDailySlots(new Date(), GEYSERS, slotsRef.current);
+      saveSlots(schedule);
+      const result = await postAction("expire", schedule);
       saveSlots(result.slots);
       setBackendOnline(true);
       setLastUpdated(new Date());
@@ -174,38 +156,50 @@ export default function App() {
     [selectedGeyser, slots]
   );
 
+  const upcomingSlots = useMemo(
+    () => todaysSlots.filter((slot) => new Date(slot.endAt).getTime() > clock),
+    [clock, todaysSlots]
+  );
+
+  const upcomingWindow = useMemo(
+    () => getUpcomingWindow(todaysSlots, clock),
+    [clock, todaysSlots]
+  );
+
   const summary = useMemo(() => {
-    const available = todaysSlots.filter(
+    const available = upcomingWindow.filter(
       (slot) => slot.status === "available" && new Date(slot.startAt) > clock
     ).length;
-    const booked = todaysSlots.filter(
+    const booked = upcomingWindow.filter(
       (slot) => slot.status === "booked" || slot.status === "checked_in"
     ).length;
-    const mine = todaysSlots.filter(
+    const mine = upcomingWindow.filter(
       (slot) =>
         ownedBookings[slot.id] &&
         ownedBookings[slot.id] === slot.bookingCode &&
         (slot.status === "booked" || slot.status === "checked_in")
     ).length;
     return { available, booked, mine };
-  }, [clock, ownedBookings, todaysSlots]);
+  }, [clock, ownedBookings, upcomingWindow]);
 
   const filteredSlots = useMemo(() => {
     if (slotFilter === "available") {
-      return todaysSlots.filter(
-        (slot) => slot.status === "available" && new Date(slot.startAt).getTime() > clock
+      return upcomingWindow.filter(
+        (slot) =>
+          slot.status === "available" &&
+          new Date(slot.startAt).getTime() > clock
       );
     }
     if (slotFilter === "mine") {
-      return todaysSlots.filter(
+      return upcomingWindow.filter(
         (slot) =>
           ownedBookings[slot.id] &&
           ownedBookings[slot.id] === slot.bookingCode &&
           (slot.status === "booked" || slot.status === "checked_in")
       );
     }
-    return todaysSlots;
-  }, [clock, ownedBookings, slotFilter, todaysSlots]);
+    return upcomingWindow;
+  }, [clock, ownedBookings, slotFilter, upcomingWindow]);
 
   async function handleAction(action, slot) {
     setBusySlot(slot.id);
@@ -236,6 +230,9 @@ export default function App() {
       }
       setNotice({ kind: "success", text: result.message });
     } catch (error) {
+      if (error.status === 409) {
+        await refreshExpiry();
+      }
       setNotice({ kind: "error", text: error.message });
       if (error.message.includes("Failed to fetch")) setBackendOnline(false);
     } finally {
@@ -244,6 +241,7 @@ export default function App() {
   }
 
   const currentGeyser = GEYSERS.find((geyser) => geyser.id === selectedGeyser);
+  const quietHours = new Date(clock).getHours() >= 1 && new Date(clock).getHours() < 5;
 
   return (
     <div className="min-h-screen text-frost relative overflow-x-hidden selection:bg-ice-blue selection:text-deep-navy">
@@ -301,14 +299,79 @@ export default function App() {
               </span>
             </h1>
 
-            <p className="text-frost/70 text-base sm:text-lg max-w-xl leading-relaxed">
-              Experience intelligent hot-water synchronization for campus residences. Pick your slot, warm up instantly, and let everyone start their morning right.
-            </p>
+        <div className="slots-heading">
+          <div>
+            <h3>Next sessions</h3>
+            <p>{summary.available} open <span>·</span> {summary.booked} reserved</p>
+          </div>
+          <div className="sync-label">
+            <span className="sync-dot" />
+            {lastUpdated
+              ? `Updated ${new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(lastUpdated)}`
+              : "Checking schedule"}
+          </div>
+        </div>
 
-            <div className="flex flex-wrap items-center gap-6 pt-2 text-sm text-frost/80">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg glass flex items-center justify-center text-ice-blue">
-                  <Clock className="w-4 h-4" />
+        {quietHours && (
+          <div className="quiet-hours-notice" role="status">
+            <span className="quiet-moon" aria-hidden="true">☾</span>
+            <span><strong>Quiet hours are active.</strong> Geyser sessions pause from 1:00 AM to 5:00 AM; bookings reopen at 5:00 AM.</span>
+          </div>
+        )}
+
+        <div className="slot-filters" role="tablist" aria-label="Filter sessions">
+          {[
+            { id: "all", label: "Next sessions", count: upcomingWindow.length },
+            { id: "available", label: "Available", count: summary.available },
+            { id: "mine", label: "My reservations", count: summary.mine }
+          ].map((filter) => (
+            <button
+              className={`filter-chip ${slotFilter === filter.id ? "active" : ""}`}
+              key={filter.id}
+              onClick={() => setSlotFilter(filter.id)}
+              role="tab"
+              aria-selected={slotFilter === filter.id}
+            >
+              {filter.label}<span>{filter.count}</span>
+            </button>
+          ))}
+        </div>
+
+        {upcomingSlots.length > UPCOMING_WINDOW_SIZE && (
+          <p className="window-caption">
+            Showing the next {UPCOMING_WINDOW_SIZE} of {upcomingSlots.length} upcoming sessions. The 11th enters when the first session ends.
+          </p>
+        )}
+
+        {notice && (
+          <div className={`notice ${notice.kind}`} role="status">
+            <span aria-hidden="true">{notice.kind === "success" ? "✓" : "!"}</span>
+            {notice.text}
+            <button aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button>
+          </div>
+        )}
+
+        <div className="slot-list">
+          {filteredSlots.map((slot) => {
+            const start = new Date(slot.startAt);
+            const end = new Date(slot.endAt);
+            const isPast = end <= new Date(clock);
+            const isAvailable = slot.status === "available" && start > new Date(clock);
+            const isMine =
+              ownedBookings[slot.id] === slot.bookingCode &&
+              (slot.status === "booked" || slot.status === "checked_in");
+            const deadline = slot.checkInDeadline ? new Date(slot.checkInDeadline) : null;
+            const canCheckIn =
+              slot.status === "booked" &&
+              isMine &&
+              start.getTime() <= clock &&
+              deadline &&
+              clock <= deadline.getTime();
+            return (
+              <article className={`slot-card ${!isAvailable ? "not-available" : ""}`} key={slot.id}>
+                <div className="slot-time">
+                  <strong>{formatTime(slot.startAt)}</strong>
+                  <span>{formatTime(slot.endAt)} <i /> {SLOT_DURATION_MINUTES} min</span>
                 </div>
                 <span><b>10 min</b> sessions</span>
               </div>
@@ -597,23 +660,31 @@ export default function App() {
                 <div className="w-12 h-12 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center mx-auto text-ice-blue">
                   <Calendar className="w-6 h-6" />
                 </div>
-                <h4 className="font-display font-bold text-base">No sessions found</h4>
-                <p className="text-xs text-frost/60 max-w-sm mx-auto">
-                  {slotFilter === "mine" ? "You haven't reserved any hot-water slots yet. Browse available sessions to book one." : "No open sessions currently match your filter for this geyser."}
-                </p>
-                {slotFilter === "mine" && (
-                  <button onClick={() => setSlotFilter("available")} className="btn-primary text-xs mt-2">
-                    Browse Available Sessions
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Info Banner */}
-          <div className="mt-8 glass rounded-2xl p-6 border border-white/10 flex flex-col sm:flex-row items-start sm:items-center gap-4 text-xs text-frost/70">
-            <div className="w-10 h-10 rounded-xl bg-ice-blue/10 border border-ice-blue/20 flex items-center justify-center text-ice-blue flex-shrink-0">
-              <Sparkles className="w-5 h-5" />
+              </article>
+            );
+          })}
+          {filteredSlots.length === 0 && (
+            <div className="empty-state">
+              <span className="empty-icon" aria-hidden="true">
+                {slotFilter === "mine" ? "⌁" : "◷"}
+              </span>
+              <strong>
+                {slotFilter === "mine"
+                  ? "No reservations yet"
+                  : slotFilter === "available"
+                    ? "No open sessions in this window"
+                    : "No sessions scheduled"}
+              </strong>
+              <span>
+                {slotFilter === "mine"
+                  ? "Reserve a session and it will appear here."
+                  : "Try another geyser or check back in a moment."}
+              </span>
+              {slotFilter === "mine" && (
+                <button className="text-button" onClick={() => setSlotFilter("available")}>
+                  Find an available session <span aria-hidden="true">→</span>
+                </button>
+              )}
             </div>
             <div className="space-y-1">
               <div className="font-bold text-frost">Important Residence Guidelines</div>
@@ -623,6 +694,13 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        <div className="booking-note">
+          <span className="note-icon" aria-hidden="true">i</span>
+          <p><strong>Good to know</strong> Check in within 3 minutes of your slot start or it may be released for someone else. Please allow a {REHEAT_COOLDOWN_MINUTES}-minute cooldown between sessions.</p>
+        </div>
+        <p className="location-caption"><span aria-hidden="true">⌖</span> {currentGeyser.location} <i /> Schedule refreshes automatically</p>
+      </section>
 
         {/* Footer */}
         <footer className="pt-12 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-6 text-xs text-frost/60">

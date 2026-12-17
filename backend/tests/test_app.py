@@ -18,7 +18,7 @@ class BookingRulesTests(unittest.TestCase):
             "id": "slot-1",
             "geyserId": "wing-a",
             "startAt": (self.now + timedelta(minutes=10)).isoformat(),
-            "endAt": (self.now + timedelta(minutes=20)).isoformat(),
+            "endAt": (self.now + timedelta(minutes=30)).isoformat(),
             "status": "available",
             "bookingCode": None,
             "bookedAt": None,
@@ -48,12 +48,47 @@ class BookingRulesTests(unittest.TestCase):
         previous = {
             "id": "previous",
             "geyserId": "wing-a",
-            "endAt": (self.now + timedelta(minutes=7)).isoformat(),
+            "startAt": (self.now + timedelta(minutes=-3)).isoformat(),
+            "endAt": (self.now + timedelta(minutes=9)).isoformat(),
             "status": "booked",
         }
 
         with self.assertRaises(ApiError) as error:
             _book([previous, self.slot], "slot-1", self.now)
+
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertIn("reheating gap", error.exception.message)
+
+    def test_booking_is_allowed_when_exactly_one_reheating_gap_apart(self):
+        now = datetime(2026, 12, 17, 5, 1, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+        previous = {
+            "id": "previous",
+            "geyserId": "wing-a",
+            "startAt": (now - timedelta(minutes=1)).isoformat(),
+            "endAt": (now + timedelta(minutes=19)).isoformat(),
+            "status": "booked",
+        }
+        self.slot["startAt"] = (now + timedelta(minutes=21)).isoformat()
+        self.slot["endAt"] = (now + timedelta(minutes=41)).isoformat()
+
+        message = _book([previous, self.slot], "slot-1", now)
+
+        self.assertIn("reserved", message)
+        self.assertEqual(self.slot["status"], "booked")
+
+    def test_booking_rejects_reheating_gap_before_a_later_reservation(self):
+        following = {
+            "id": "following",
+            "geyserId": "wing-a",
+            "startAt": (self.now + timedelta(minutes=31)).isoformat(),
+            "endAt": (self.now + timedelta(minutes=51)).isoformat(),
+            "status": "booked",
+        }
+        self.slot["startAt"] = (self.now + timedelta(minutes=10)).isoformat()
+        self.slot["endAt"] = (self.now + timedelta(minutes=30)).isoformat()
+
+        with self.assertRaises(ApiError) as error:
+            _book([self.slot, following], "slot-1", self.now)
 
         self.assertEqual(error.exception.status_code, 409)
         self.assertIn("reheating gap", error.exception.message)
@@ -123,7 +158,7 @@ class BookingRulesTests(unittest.TestCase):
                 "status": "checked_in",
                 "bookingCode": "ABC123",
                 "checkInDeadline": (self.now + timedelta(minutes=13)).isoformat(),
-                "endAt": (self.now + timedelta(minutes=20)).isoformat(),
+                "endAt": (self.now + timedelta(minutes=30)).isoformat(),
             }
         )
 
@@ -157,7 +192,7 @@ class BookingRulesTests(unittest.TestCase):
                 "bookingCode": "ABC123",
                 "startAt": self.now.isoformat(),
                 "checkInDeadline": (self.now + timedelta(minutes=3)).isoformat(),
-                "endAt": (self.now + timedelta(minutes=10)).isoformat(),
+                "endAt": (self.now + timedelta(minutes=20)).isoformat(),
             }
         )
 
@@ -177,7 +212,7 @@ class BookingRulesTests(unittest.TestCase):
                 "bookingCode": "ABC123",
                 "startAt": self.now.isoformat(),
                 "checkInDeadline": (self.now + timedelta(minutes=3)).isoformat(),
-                "endAt": (self.now + timedelta(minutes=10)).isoformat(),
+                "endAt": (self.now + timedelta(minutes=20)).isoformat(),
             }
         )
 
@@ -196,6 +231,7 @@ class BookingRulesTests(unittest.TestCase):
         previous = {
             "id": "previous",
             "geyserId": "wing-b",
+            "startAt": (self.now + timedelta(minutes=0)).isoformat(),
             "endAt": (self.now + timedelta(minutes=7)).isoformat(),
             "status": "booked",
         }
@@ -291,7 +327,7 @@ class BookingRulesTests(unittest.TestCase):
         initial = dict(self.slot)
         initial["status"] = "available"
         initial["startAt"] = (now + timedelta(minutes=10)).isoformat()
-        initial["endAt"] = (now + timedelta(minutes=20)).isoformat()
+        initial["endAt"] = (now + timedelta(minutes=30)).isoformat()
         event = {
             "body": __import__("json").dumps(
                 {"slots": [initial], "slotId": "slot-1"}
@@ -317,7 +353,7 @@ class BookingRulesTests(unittest.TestCase):
         first_slot = dict(self.slot)
         now = app._now()
         first_slot["startAt"] = (now + timedelta(minutes=10)).isoformat()
-        first_slot["endAt"] = (now + timedelta(minutes=20)).isoformat()
+        first_slot["endAt"] = (now + timedelta(minutes=30)).isoformat()
         responses = []
         lock = threading.Lock()
 
