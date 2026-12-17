@@ -93,10 +93,12 @@ async function postAction(action, slots, slotId, bookingCode) {
     payload = {};
   }
   if (!response.ok) {
-    throw new Error(
+    const error = new Error(
       payload.message ||
       `Local API returned HTTP ${response.status}. Check that SAM is running on port 3001.`
     );
+    error.status = response.status;
+    throw error;
   }
   if (!payload || !Array.isArray(payload.slots)) {
     throw new Error("Local API returned an invalid response. Check the SAM terminal.");
@@ -222,6 +224,9 @@ function App() {
       }
       setNotice({ kind: "success", text: result.message });
     } catch (error) {
+      if (error.status === 409) {
+        await refreshExpiry();
+      }
       setNotice({ kind: "error", text: error.message });
       if (error.message.includes("Failed to fetch")) setBackendOnline(false);
     } finally {

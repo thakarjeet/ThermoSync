@@ -48,12 +48,54 @@ class BookingRulesTests(unittest.TestCase):
         previous = {
             "id": "previous",
             "geyserId": "wing-a",
+            "startAt": (self.now + timedelta(minutes=-3)).isoformat(),
             "endAt": (self.now + timedelta(minutes=7)).isoformat(),
             "status": "booked",
         }
 
         with self.assertRaises(ApiError) as error:
             _book([previous, self.slot], "slot-1", self.now)
+
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertIn("reheating gap", error.exception.message)
+
+    def test_booking_is_allowed_when_exactly_one_reheating_gap_apart(self):
+        now = datetime(
+            2026,
+            12,
+            17,
+            15,
+            33,
+            tzinfo=timezone(timedelta(hours=5, minutes=30)),
+        )
+        previous = {
+            "id": "previous",
+            "geyserId": "wing-a",
+            "startAt": (now - timedelta(minutes=3)).isoformat(),
+            "endAt": (now + timedelta(minutes=7)).isoformat(),
+            "status": "booked",
+        }
+        self.slot["startAt"] = (now + timedelta(minutes=12)).isoformat()
+        self.slot["endAt"] = (now + timedelta(minutes=22)).isoformat()
+
+        message = _book([previous, self.slot], "slot-1", now)
+
+        self.assertIn("reserved", message)
+        self.assertEqual(self.slot["status"], "booked")
+
+    def test_booking_rejects_reheating_gap_before_a_later_reservation(self):
+        following = {
+            "id": "following",
+            "geyserId": "wing-a",
+            "startAt": (self.now + timedelta(minutes=24)).isoformat(),
+            "endAt": (self.now + timedelta(minutes=34)).isoformat(),
+            "status": "booked",
+        }
+        self.slot["startAt"] = (self.now + timedelta(minutes=10)).isoformat()
+        self.slot["endAt"] = (self.now + timedelta(minutes=20)).isoformat()
+
+        with self.assertRaises(ApiError) as error:
+            _book([self.slot, following], "slot-1", self.now)
 
         self.assertEqual(error.exception.status_code, 409)
         self.assertIn("reheating gap", error.exception.message)
@@ -196,6 +238,7 @@ class BookingRulesTests(unittest.TestCase):
         previous = {
             "id": "previous",
             "geyserId": "wing-b",
+            "startAt": (self.now + timedelta(minutes=0)).isoformat(),
             "endAt": (self.now + timedelta(minutes=7)).isoformat(),
             "status": "booked",
         }
