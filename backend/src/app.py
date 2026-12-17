@@ -9,6 +9,13 @@ CHECK_IN_GRACE_MINUTES = 3
 DEFAULT_REHEAT_GAP_MINUTES = 5
 _STATE_LOCK = threading.RLock()
 _SERVER_SLOTS = None
+_ALLOWED_SLOT_STATUSES = {
+    "available",
+    "booked",
+    "checked_in",
+    "missed",
+    "completed",
+}
 
 
 class ApiError(Exception):
@@ -42,6 +49,8 @@ def _parse_time(value):
 
 
 def _find_slot(slots, slot_id):
+    if not isinstance(slot_id, str) or not slot_id.strip():
+        raise ApiError(400, "A slot ID is required.")
     for slot in slots:
         if slot.get("id") == slot_id:
             return slot
@@ -70,10 +79,12 @@ def _expire_no_shows(slots, now):
                         "bookedAt": None,
                         "checkInDeadline": None,
                         "studentId": None,
+                        "checkInAt": None,
                     }
                 )
             else:
                 slot["status"] = "missed"
+                slot["checkInAt"] = None
             changed = True
         return changed
 
@@ -85,8 +96,30 @@ def _validate_slot_request(slot, slot_id):
         raise ApiError(400, "The requested slot is invalid.")
     if not isinstance(slot.get("geyserId"), str) or not slot["geyserId"].strip():
         raise ApiError(400, "A geyser ID is required.")
-    _parse_time(slot.get("startAt"))
-    _parse_time(slot.get("endAt"))
+    start = _parse_time(slot.get("startAt"))
+    end = _parse_time(slot.get("endAt"))
+    if end <= start:
+        raise ApiError(400, "A slot end time must be after its start time.")
+    status = slot.get("status")
+    if status not in _ALLOWED_SLOT_STATUSES:
+        raise ApiError(400, "A slot has an invalid status.")
+
+
+def _validate_payload_slots(slots):
+    if not isinstance(slots, list) or not slots:
+        raise ApiError(400, "The request must include the current slot list.")
+
+    seen_ids = set()
+    for slot in slots:
+        if not isinstance(slot, dict):
+            raise ApiError(400, "The request contains an invalid slot.")
+        slot_id = slot.get("id")
+        if not isinstance(slot_id, str) or not slot_id.strip():
+            raise ApiError(400, "Every slot must include a slot ID.")
+        if slot_id in seen_ids:
+            raise ApiError(400, "The request contains duplicate slot IDs.")
+        seen_ids.add(slot_id)
+        _validate_slot_request(slot, slot_id)
 
 
 def _book(slots, slot_id, now, student_id=None, reheating_gap_minutes=None):
@@ -130,6 +163,7 @@ def _book(slots, slot_id, now, student_id=None, reheating_gap_minutes=None):
                 "bookedAt": booked_at,
                 "checkInDeadline": deadline.isoformat(),
                 "studentId": student_id,
+                "checkInAt": None,
             }
         )
         return "Session reserved. Keep your check-in code handy."
@@ -150,6 +184,9 @@ def _check_in(slots, slot_id, booking_code, now, student_id=None):
             _expire_no_shows(slots, now)
             raise ApiError(409, "The check-in window has passed; this session was released.")
         slot["status"] = "checked_in"
+        if student_id:
+            slot["studentId"] = student_id
+        slot["checkInAt"] = now.isoformat()
         return "You're checked in. Enjoy your session!"
 
 
@@ -169,6 +206,7 @@ def _cancel(slots, slot_id, booking_code, now, student_id=None):
                 "bookedAt": None,
                 "checkInDeadline": None,
                 "studentId": None,
+                "checkInAt": None,
             }
         )
         return "Reservation cancelled. The session is available again."
@@ -199,7 +237,23 @@ def _server_slots(payload_slots):
     with _STATE_LOCK:
         if _SERVER_SLOTS is None:
             _SERVER_SLOTS = json.loads(json.dumps(payload_slots))
-        return _SERVER_SLOTS
+            return _SERVER_SLOTS
+
+        current_by_id = {
+            slot["id"]: slot
+            for slot in _SERVER_SLOTS
+            if isinstance(slot, dict) and isinstance(slot.get("id"), str)
+        }
+        for incoming in payload_slots:
+            if incoming["id"] not in current_by_id:
+                copied = json.loads(json.dumps(incoming))
+                _SERVER_SLOTS.append(copied)
+                current_by_id[copied["id"]] = copied
+
+        canonical = []
+        for slot in _SERVER_SLOTS:
+            canonical.append(slot)
+        return canonical
 
 
 def handler(event, _context):
@@ -212,8 +266,7 @@ def handler(event, _context):
             if not isinstance(data, dict):
                 raise ApiError(400, "The request body must be a JSON object.")
             payload_slots = data.get("slots")
-            if not isinstance(payload_slots, list) or not payload_slots:
-                raise ApiError(400, "The request must include the current slot list.")
+            _validate_payload_slots(payload_slots)
 
             slots = _server_slots(payload_slots)
             now = _now()

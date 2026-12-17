@@ -2,7 +2,13 @@ import unittest
 from datetime import datetime, timedelta, timezone
 import threading
 
-from backend.src.app import ApiError, _book, _check_in, _expire_no_shows
+import backend.src.app as app
+from backend.src.app import (
+    ApiError,
+    _book,
+    _check_in,
+    _expire_no_shows,
+)
 
 
 class BookingRulesTests(unittest.TestCase):
@@ -246,6 +252,95 @@ class BookingRulesTests(unittest.TestCase):
 
         self.assertEqual(len(successes), 1)
         self.assertEqual(len(failures), 19)
+
+    def test_duplicate_check_in_is_rejected(self):
+        self.slot.update(
+            {
+                "status": "checked_in",
+                "bookingCode": "ABC123",
+                "checkInDeadline": (self.now + timedelta(minutes=13)).isoformat(),
+            }
+        )
+
+        with self.assertRaises(ApiError) as error:
+            _check_in(
+                [self.slot],
+                "slot-1",
+                "ABC123",
+                self.now + timedelta(minutes=10),
+            )
+
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.slot["status"], "checked_in")
+
+    def test_invalid_slot_payload_is_rejected_by_handler(self):
+        app._SERVER_SLOTS = None
+        event = {
+            "body": '{"slots": [{"id": "", "geyserId": "wing-a"}], "slotId": "slot-1"}',
+            "path": "/api/book",
+            "isBase64Encoded": False,
+        }
+
+        response = app.handler(event, None)
+
+        self.assertEqual(response["statusCode"], 400)
+
+    def test_handler_ignores_stale_client_state(self):
+        app._SERVER_SLOTS = None
+        now = app._now()
+        initial = dict(self.slot)
+        initial["status"] = "available"
+        initial["startAt"] = (now + timedelta(minutes=10)).isoformat()
+        initial["endAt"] = (now + timedelta(minutes=20)).isoformat()
+        event = {
+            "body": __import__("json").dumps(
+                {"slots": [initial], "slotId": "slot-1"}
+            ),
+            "path": "/api/book",
+            "isBase64Encoded": False,
+        }
+
+        first = app.handler(event, None)
+        stale = dict(initial)
+        stale["status"] = "available"
+        stale["bookingCode"] = None
+        event["body"] = __import__("json").dumps(
+            {"slots": [stale], "slotId": "slot-1"}
+        )
+        second = app.handler(event, None)
+
+        self.assertEqual(first["statusCode"], 200)
+        self.assertEqual(second["statusCode"], 409)
+
+    def test_handler_serializes_simultaneous_bookings(self):
+        app._SERVER_SLOTS = None
+        first_slot = dict(self.slot)
+        now = app._now()
+        first_slot["startAt"] = (now + timedelta(minutes=10)).isoformat()
+        first_slot["endAt"] = (now + timedelta(minutes=20)).isoformat()
+        responses = []
+        lock = threading.Lock()
+
+        def attempt():
+            event = {
+                "body": __import__("json").dumps(
+                    {"slots": [first_slot], "slotId": "slot-1"}
+                ),
+                "path": "/api/book",
+                "isBase64Encoded": False,
+            }
+            response = app.handler(event, None)
+            with lock:
+                responses.append(response["statusCode"])
+
+        threads = [threading.Thread(target=attempt) for _ in range(20)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(responses.count(200), 1)
+        self.assertEqual(responses.count(409), 19)
 
 
 if __name__ == "__main__":
