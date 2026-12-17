@@ -7,6 +7,13 @@ Globals:
     Timeout: 10
     MemorySize: 128
 
+Parameters:
+  ReheatingGapMinutes:
+    Type: Number
+    Default: 5
+    MinValue: 0
+    Description: Required reheating interval between bookings for each geyser.
+
 Resources:
   ThermaSyncApi:
     Type: AWS::Serverless::Api
@@ -20,6 +27,9 @@ Resources:
       CodeUri: src/
       Handler: app.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          THERMASYNC_REHEATING_GAP_MINUTES: !Ref ReheatingGapMinutes
       Events:
         Api:
           Type: Api

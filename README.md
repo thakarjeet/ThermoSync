@@ -10,7 +10,7 @@ ThermaSync helps hostel residents reserve short hot-water sessions instead of wa
 - Expires a reservation when its check-in window passes.
 - Saves the demo schedule in this browser's `localStorage`.
 
-This is a hackathon prototype, not a production booking system. The browser currently holds the shared demo schedule; separate browsers do not share reservations, and the API does not provide a database-backed atomic lock. Do not use it to coordinate a real hostel geyser. The project is not deployed to AWS and does not control physical equipment.
+This is a hackathon prototype, not a production booking system. The browser holds a saved copy of the demo schedule, while the local SAM process serializes booking mutations with a process-level lock. Separate processes or deployed Lambda instances do not share that in-memory state, and no DynamoDB table is currently configured. Do not use it to coordinate a real hostel geyser. The project is not deployed to AWS and does not control physical equipment.
 
 ## Run locally
 
