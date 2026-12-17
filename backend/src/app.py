@@ -6,6 +6,8 @@ from datetime import datetime, timedelta
 
 
 CHECK_IN_GRACE_MINUTES = 3
+WAITLIST_CHECK_IN_MINUTES = 2
+MAX_BOOKINGS_PER_DAY = 2
 DEFAULT_REHEAT_GAP_MINUTES = 2
 _STATE_LOCK = threading.RLock()
 _SERVER_SLOTS = None
@@ -30,7 +32,7 @@ def _now():
 
 def _reheat_gap_minutes():
     try:
-        value = int(os.getenv("THERMASYNC_REHEATING_GAP_MINUTES", DEFAULT_REHEAT_GAP_MINUTES))
+        value = int(os.getenv("THERMOSYNC_REHEATING_GAP_MINUTES", DEFAULT_REHEAT_GAP_MINUTES))
         if value < 0:
             raise ValueError
         return value
@@ -71,22 +73,142 @@ def _expire_no_shows(slots, now):
             if not deadline or now <= _parse_time(deadline):
                 continue
 
-            if now < _parse_time(slot.get("endAt")):
-                slot.update(
-                    {
-                        "status": "available",
-                        "bookingCode": None,
-                        "bookedAt": None,
-                        "checkInDeadline": None,
-                        "studentId": None,
-                        "checkInAt": None,
-                    }
-                )
-            else:
-                slot["status"] = "missed"
-                slot["checkInAt"] = None
+            offer_deadline = _parse_time(deadline) + timedelta(
+                minutes=WAITLIST_CHECK_IN_MINUTES
+            )
+            if (
+                now <= offer_deadline
+                and now < _parse_time(slot.get("endAt"))
+                and _promote_waitlist(slot, slots, now, offer_deadline)
+            ):
+                changed = True
+                continue
+
+            slot.update(
+                {
+                    "status": "missed",
+                    "checkInAt": None,
+                    "waitlist": [],
+                    "waitlistClosed": True,
+                }
+            )
             changed = True
         return changed
+
+
+def _daily_booking_count(slots, student_id, slot_date):
+    count = 0
+    for slot in slots:
+        history = slot.get("bookingHistory", [])
+        matched_history = False
+        if not isinstance(history, list):
+            history = []
+        for booking in history:
+            if not isinstance(booking, dict):
+                continue
+            if booking.get("studentId") != student_id:
+                continue
+            booking_date = booking.get("sessionDate")
+            if booking_date is None:
+                booking_date = _parse_time(booking.get("bookedAt")).date().isoformat()
+            if booking_date == slot_date.isoformat():
+                count += 1
+                matched_history = True
+        if (
+            not matched_history
+            and slot.get("studentId") == student_id
+            and slot.get("status") in ("booked", "checked_in")
+            and _parse_time(slot.get("startAt")).date() == slot_date
+        ):
+            count += 1
+    return count
+
+
+def _record_booking(slot, student_id, now):
+    history = slot.get("bookingHistory")
+    if not isinstance(history, list):
+        history = []
+        slot["bookingHistory"] = history
+    session_date = _parse_time(slot.get("startAt")).date().isoformat()
+    history.append(
+        {
+            "studentId": student_id,
+            "bookedAt": now.isoformat(),
+            "sessionDate": session_date,
+        }
+    )
+
+
+def _promote_waitlist(slot, slots, now, check_in_deadline):
+    queue = slot.setdefault("waitlist", [])
+    if not isinstance(queue, list):
+        queue = []
+        slot["waitlist"] = queue
+    session_date = _parse_time(slot.get("startAt")).date()
+    while queue:
+        candidate = queue.pop(0)
+        if not isinstance(candidate, dict):
+            continue
+        student_id = candidate.get("studentId")
+        booking_code = candidate.get("bookingCode")
+        if not student_id or not booking_code:
+            continue
+        if _daily_booking_count(slots, student_id, session_date) >= MAX_BOOKINGS_PER_DAY:
+            continue
+
+        slot.update(
+            {
+                "status": "booked",
+                "bookingCode": booking_code,
+                "bookedAt": now.isoformat(),
+                "checkInDeadline": check_in_deadline.isoformat(),
+                "studentId": student_id,
+                "checkInAt": None,
+                "waitlist": [],
+                "waitlistClosed": True,
+            }
+        )
+        _record_booking(slot, student_id, now)
+        return True
+    return False
+
+
+def _waitlist(slots, slot_id, now, student_id):
+    with _STATE_LOCK:
+        if not isinstance(student_id, str) or not student_id.strip():
+            raise ApiError(400, "A resident ID is required to join the waitlist.")
+        slot = _find_slot(slots, slot_id)
+        _validate_slot_request(slot, slot_id)
+        if slot.get("status") != "booked" or slot.get("waitlistClosed"):
+            raise ApiError(409, "This session is no longer accepting waitlist requests.")
+        if now > _parse_time(slot.get("checkInDeadline")):
+            _expire_no_shows(slots, now)
+            raise ApiError(409, "The waitlist window for this session has closed.")
+
+        session_date = _parse_time(slot.get("startAt")).date()
+        if _daily_booking_count(slots, student_id, session_date) >= MAX_BOOKINGS_PER_DAY:
+            raise ApiError(409, "You have reached the limit of two sessions for this day.")
+
+        queue = slot.get("waitlist")
+        if not isinstance(queue, list):
+            queue = []
+            slot["waitlist"] = queue
+        if any(
+            isinstance(entry, dict) and entry.get("studentId") == student_id
+            for entry in queue
+        ):
+            raise ApiError(409, "You are already on this session's waitlist.")
+        if slot.get("studentId") == student_id:
+            raise ApiError(409, "You already hold this session.")
+        queue.append(
+            {
+                "studentId": student_id,
+                "bookingCode": secrets.token_hex(3).upper(),
+                "joinedAt": now.isoformat(),
+            }
+        )
+        slot["waitlistClosed"] = False
+        return "You joined the waitlist. Your position is confirmed."
 
 
 def _validate_slot_request(slot, slot_id):
@@ -124,6 +246,8 @@ def _validate_payload_slots(slots):
 
 def _book(slots, slot_id, now, student_id=None, reheating_gap_minutes=None):
     with _STATE_LOCK:
+        if not isinstance(student_id, str) or not student_id.strip():
+            raise ApiError(400, "A resident ID is required to reserve a session.")
         slot = _find_slot(slots, slot_id)
         _validate_slot_request(slot, slot_id)
         if slot.get("status") != "available":
@@ -137,6 +261,9 @@ def _book(slots, slot_id, now, student_id=None, reheating_gap_minutes=None):
             raise ApiError(400, "A slot end time must be after its start time.")
 
         geyser_id = slot.get("geyserId")
+        session_date = start.date()
+        if _daily_booking_count(slots, student_id, session_date) >= MAX_BOOKINGS_PER_DAY:
+            raise ApiError(409, "You have reached the limit of two sessions for this day.")
         gap = (
             reheating_gap_minutes
             if reheating_gap_minutes is not None
@@ -166,8 +293,11 @@ def _book(slots, slot_id, now, student_id=None, reheating_gap_minutes=None):
                 "checkInDeadline": deadline.isoformat(),
                 "studentId": student_id,
                 "checkInAt": None,
+                "waitlist": [],
+                "waitlistClosed": False,
             }
         )
+        _record_booking(slot, student_id, now)
         return "Session reserved. Keep your check-in code handy."
 
 
@@ -186,6 +316,8 @@ def _check_in(slots, slot_id, booking_code, now, student_id=None):
             _expire_no_shows(slots, now)
             raise ApiError(409, "The check-in window has passed; this session was released.")
         slot["status"] = "checked_in"
+        slot["waitlist"] = []
+        slot["waitlistClosed"] = True
         if student_id:
             slot["studentId"] = student_id
         slot["checkInAt"] = now.isoformat()
@@ -201,6 +333,13 @@ def _cancel(slots, slot_id, booking_code, now, student_id=None):
             raise ApiError(403, "This reservation belongs to another student.")
         if now >= _parse_time(slot.get("startAt")):
             raise ApiError(409, "A session can't be cancelled once it has started.")
+        queue = slot.get("waitlist", [])
+        if queue:
+            offer_deadline = max(now, _parse_time(slot.get("startAt"))) + timedelta(
+                minutes=WAITLIST_CHECK_IN_MINUTES
+            )
+            if _promote_waitlist(slot, slots, now, offer_deadline):
+                return "Reservation cancelled. The first waitlisted resident has been offered the session."
         slot.update(
             {
                 "status": "available",
@@ -209,6 +348,8 @@ def _cancel(slots, slot_id, booking_code, now, student_id=None):
                 "checkInDeadline": None,
                 "studentId": None,
                 "checkInAt": None,
+                "waitlist": [],
+                "waitlistClosed": True,
             }
         )
         return "Reservation cancelled. The session is available again."
@@ -239,6 +380,10 @@ def _server_slots(payload_slots):
     with _STATE_LOCK:
         if _SERVER_SLOTS is None:
             _SERVER_SLOTS = json.loads(json.dumps(payload_slots))
+            for slot in _SERVER_SLOTS:
+                slot.setdefault("waitlist", [])
+                slot.setdefault("waitlistClosed", False)
+                slot.setdefault("bookingHistory", [])
             return _SERVER_SLOTS
 
         current_by_id = {
@@ -249,6 +394,9 @@ def _server_slots(payload_slots):
         for incoming in payload_slots:
             if incoming["id"] not in current_by_id:
                 copied = json.loads(json.dumps(incoming))
+                copied.setdefault("waitlist", [])
+                copied.setdefault("waitlistClosed", False)
+                copied.setdefault("bookingHistory", [])
                 _SERVER_SLOTS.append(copied)
                 current_by_id[copied["id"]] = copied
 
@@ -277,8 +425,12 @@ def handler(event, _context):
             action = path.rstrip("/").split("/")[-1]
             slot_id = data.get("slotId")
             student_id = _authenticated_student_id(event)
+            if student_id is None:
+                student_id = data.get("studentId")
             if action == "book":
                 message = _book(slots, slot_id, now, student_id)
+            elif action == "waitlist":
+                message = _waitlist(slots, slot_id, now, student_id)
             elif action == "check-in":
                 message = _check_in(
                     slots,
@@ -300,7 +452,10 @@ def handler(event, _context):
             else:
                 raise ApiError(404, "Unknown API action.")
 
-            return _response(200, {"slots": json.loads(json.dumps(slots)), "message": message})
+            return _response(
+                200,
+                {"slots": _client_slots(slots, student_id), "message": message},
+            )
     except ApiError as error:
         return _response(error.status_code, {"message": error.message})
     except (json.JSONDecodeError, AttributeError, TypeError):
@@ -313,3 +468,35 @@ def _response(status_code, payload):
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps(payload),
     }
+
+
+def _client_slots(slots, student_id):
+    visible_slots = json.loads(json.dumps(slots))
+    for slot in visible_slots:
+        owns_slot = bool(student_id) and slot.get("studentId") == student_id
+        if not owns_slot:
+            slot["studentId"] = None
+            slot["bookingCode"] = None
+        history = slot.get("bookingHistory")
+        if not isinstance(history, list):
+            history = []
+        slot["bookingHistory"] = [
+            booking
+            for booking in history
+            if isinstance(booking, dict)
+            and bool(student_id)
+            and booking.get("studentId") == student_id
+        ]
+        waitlist = slot.get("waitlist")
+        if not isinstance(waitlist, list):
+            waitlist = []
+        slot["waitlist"] = [
+            entry
+            if isinstance(entry, dict)
+            and bool(student_id)
+            and entry.get("studentId") == student_id
+            else {"joinedAt": entry.get("joinedAt")}
+            for entry in waitlist
+            if isinstance(entry, dict)
+        ]
+    return visible_slots

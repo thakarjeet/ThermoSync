@@ -23,19 +23,40 @@ import {
   UPCOMING_WINDOW_SIZE
 } from "./schedule.js";
 
-const STORAGE_KEY = "thermasync-slots-v2";
-const OWNED_BOOKINGS_KEY = "thermasync-my-bookings-v2";
+const STORAGE_KEY = "thermosync-slots-v2";
+const OWNED_BOOKINGS_KEY = "thermosync-my-bookings-v2";
+const RESIDENT_ID_KEY = "thermosync-resident-id-v1";
+const LEGACY_STORAGE_KEY = "thermasync-slots-v2";
+const LEGACY_OWNED_BOOKINGS_KEY = "thermasync-my-bookings-v2";
+const LEGACY_RESIDENT_ID_KEY = "thermasync-resident-id-v1";
 const CHECK_IN_GRACE_MINUTES = 3;
+const WAITLIST_CHECK_IN_MINUTES = 2;
+const MAX_BOOKINGS_PER_DAY = 2;
 
 const GEYSERS = [
   { id: "wing-a", name: "North Wing", location: "Block A · Ground floor", temp: "68°C" },
   { id: "wing-b", name: "South Wing", location: "Block B · Ground floor", temp: "72°C" }
 ];
 
+function getMigratedStorageValue(key, legacyKey) {
+  const currentValue = localStorage.getItem(key);
+  const legacyValue = localStorage.getItem(legacyKey);
+  if (currentValue !== null) {
+    if (legacyValue !== null) localStorage.removeItem(legacyKey);
+    return currentValue;
+  }
+  if (legacyValue !== null) {
+    localStorage.setItem(key, legacyValue);
+    localStorage.removeItem(legacyKey);
+    return legacyValue;
+  }
+  return null;
+}
+
 function loadSlots() {
   let savedSlots = [];
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    const saved = JSON.parse(getMigratedStorageValue(STORAGE_KEY, LEGACY_STORAGE_KEY));
     if (Array.isArray(saved)) savedSlots = saved;
   } catch (error) {
     console.warn("Could not read the saved demo schedule; generating today's schedule.", error);
@@ -45,12 +66,25 @@ function loadSlots() {
 
 function loadOwnedBookings() {
   try {
-    const saved = JSON.parse(localStorage.getItem(OWNED_BOOKINGS_KEY));
+    const saved = JSON.parse(
+      getMigratedStorageValue(OWNED_BOOKINGS_KEY, LEGACY_OWNED_BOOKINGS_KEY)
+    );
     if (saved && typeof saved === "object" && !Array.isArray(saved)) return saved;
   } catch (error) {
     console.warn("Could not read saved bookings.", error);
   }
   return {};
+}
+
+function loadResidentId() {
+  let residentId = getMigratedStorageValue(RESIDENT_ID_KEY, LEGACY_RESIDENT_ID_KEY);
+  if (!residentId) {
+    residentId = typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : generateBookingCode() + Date.now().toString(36);
+    localStorage.setItem(RESIDENT_ID_KEY, residentId);
+  }
+  return residentId;
 }
 
 function formatTime(value) {
@@ -64,6 +98,14 @@ function formatDate(value) {
   return new Intl.DateTimeFormat(undefined, {
     weekday: "long",
     month: "long",
+    day: "numeric"
+  }).format(value);
+}
+
+function formatTodayDate(value) {
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    month: "short",
     day: "numeric"
   }).format(value);
 }
@@ -82,34 +124,108 @@ function generateBookingCode() {
     .toUpperCase();
 }
 
+function localDateKey(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function dailyBookingCount(slots, residentId, sessionDate) {
+  let count = 0;
+  const sessionDateKey = localDateKey(sessionDate);
+  for (const slot of slots) {
+    const history = slot.bookingHistory || [];
+    count += history.filter(
+      (booking) =>
+        booking.studentId === residentId &&
+        (booking.sessionDate === sessionDateKey ||
+          (!booking.sessionDate &&
+            localDateKey(booking.bookedAt) === sessionDateKey))
+    ).length;
+    if (
+      history.length === 0 &&
+      slot.studentId === residentId &&
+      (slot.status === "booked" || slot.status === "checked_in") &&
+      new Date(slot.startAt).toDateString() === sessionDate.toDateString()
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function recordLocalBooking(slot, residentId, now) {
+  slot.bookingHistory = [
+    ...(slot.bookingHistory || []),
+    {
+      studentId: residentId,
+      bookedAt: now.toISOString(),
+      sessionDate: localDateKey(slot.startAt)
+    }
+  ];
+}
+
+function promoteLocalWaitlist(slot, slots, now, checkInDeadline) {
+  const queue = slot.waitlist || [];
+  const sessionDate = new Date(slot.startAt);
+  while (queue.length) {
+    const candidate = queue.shift();
+    if (
+      dailyBookingCount(slots, candidate.studentId, sessionDate) >= MAX_BOOKINGS_PER_DAY
+    ) {
+      continue;
+    }
+    Object.assign(slot, {
+      status: "booked",
+      bookingCode: candidate.bookingCode,
+      bookedAt: now.toISOString(),
+      checkInDeadline: checkInDeadline.toISOString(),
+      studentId: candidate.studentId,
+      checkInAt: null,
+      waitlist: [],
+      waitlistClosed: true
+    });
+    recordLocalBooking(slot, candidate.studentId, now);
+    return true;
+  }
+  slot.waitlist = [];
+  slot.waitlistClosed = true;
+  return false;
+}
+
 function expireLocalSlots(slots, nowMs) {
-  return slots.map((slot) => {
+  const nextSlots = slots.map((slot) => ({ ...slot, waitlist: [...(slot.waitlist || [])] }));
+  for (const slot of nextSlots) {
     if (slot.status === "checked_in" && nowMs >= new Date(slot.endAt).getTime()) {
-      return { ...slot, status: "completed" };
+      slot.status = "completed";
+      continue;
     }
     if (slot.status !== "booked" || !slot.checkInDeadline) {
-      return slot;
+      continue;
     }
     const deadlineMs = new Date(slot.checkInDeadline).getTime();
     if (nowMs <= deadlineMs) {
-      return slot;
+      continue;
     }
-    if (nowMs < new Date(slot.endAt).getTime()) {
-      return {
-        ...slot,
-        status: "available",
-        bookingCode: null,
-        bookedAt: null,
-        checkInDeadline: null,
-        studentId: null,
-        checkInAt: null
-      };
+    const offerDeadline = new Date(deadlineMs + WAITLIST_CHECK_IN_MINUTES * 60 * 1000);
+    const now = new Date(nowMs);
+    if (
+      nowMs <= offerDeadline.getTime() &&
+      nowMs < new Date(slot.endAt).getTime() &&
+      promoteLocalWaitlist(slot, nextSlots, now, offerDeadline)
+    ) {
+      continue;
     }
-    return { ...slot, status: "missed", checkInAt: null };
-  });
+    slot.status = "missed";
+    slot.checkInAt = null;
+    slot.waitlist = [];
+    slot.waitlistClosed = true;
+  }
+  return nextSlots;
 }
 
-function applyLocalAction(action, currentSlots, slotId, bookingCode) {
+function applyLocalAction(action, currentSlots, slotId, bookingCode, residentId) {
   const nowMs = Date.now();
   const nextSlots = expireLocalSlots(currentSlots, nowMs).map((slot) => ({ ...slot }));
   const target = nextSlots.find((item) => item.id === slotId);
@@ -121,14 +237,44 @@ function applyLocalAction(action, currentSlots, slotId, bookingCode) {
     throw new Error("We couldn't find that session. Refresh and try again.");
   }
 
+  if (action === "waitlist") {
+    if (target.status !== "booked" || target.waitlistClosed) {
+      throw new Error("This session is no longer accepting waitlist requests.");
+    }
+    if (nowMs > new Date(target.checkInDeadline).getTime()) {
+      throw new Error("The waitlist window for this session has closed.");
+    }
+    const sessionDate = new Date(target.startAt);
+    if (dailyBookingCount(nextSlots, residentId, sessionDate) >= MAX_BOOKINGS_PER_DAY) {
+      throw new Error("You have reached the limit of two sessions for this day.");
+    }
+    if (target.studentId === residentId) {
+      throw new Error("You already hold this session.");
+    }
+    target.waitlist = target.waitlist || [];
+    if (target.waitlist.some((entry) => entry.studentId === residentId)) {
+      throw new Error("You are already on this session's waitlist.");
+    }
+    target.waitlist.push({
+      studentId: residentId,
+      bookingCode: generateBookingCode(),
+      joinedAt: new Date(nowMs).toISOString()
+    });
+    target.waitlistClosed = false;
+    return { slots: nextSlots, message: "You joined the waitlist." };
+  }
+
   if (action === "book") {
     if (target.status !== "available") {
-      throw new Error("That session was just reserved. Please choose another.");
+      throw new Error("That session was just reserved. Join its waitlist instead.");
     }
     const startMs = new Date(target.startAt).getTime();
     const endMs = new Date(target.endAt).getTime();
     if (startMs <= nowMs) {
       throw new Error("That session has already started. Choose a future time.");
+    }
+    if (dailyBookingCount(nextSlots, residentId, new Date(target.startAt)) >= MAX_BOOKINGS_PER_DAY) {
+      throw new Error("You have reached the limit of two sessions for this day.");
     }
     const gapMs = REHEAT_COOLDOWN_MINUTES * 60 * 1000;
     const conflict = nextSlots.some((other) => {
@@ -150,6 +296,9 @@ function applyLocalAction(action, currentSlots, slotId, bookingCode) {
       startMs + CHECK_IN_GRACE_MINUTES * 60 * 1000
     ).toISOString();
     target.checkInAt = null;
+    target.waitlist = [];
+    target.waitlistClosed = false;
+    recordLocalBooking(target, residentId, new Date(nowMs));
     return {
       slots: nextSlots,
       message: "Session reserved (local mode). Keep your check-in PIN handy."
@@ -163,6 +312,9 @@ function applyLocalAction(action, currentSlots, slotId, bookingCode) {
     if (!bookingCode || target.bookingCode !== bookingCode) {
       throw new Error("The check-in code doesn't match this reservation.");
     }
+    if (target.studentId && target.studentId !== residentId) {
+      throw new Error("This reservation belongs to another resident.");
+    }
     if (nowMs < new Date(target.startAt).getTime()) {
       throw new Error("Check-in is not available before the session starts.");
     }
@@ -171,6 +323,8 @@ function applyLocalAction(action, currentSlots, slotId, bookingCode) {
     }
     target.status = "checked_in";
     target.checkInAt = new Date(nowMs).toISOString();
+    target.waitlist = [];
+    target.waitlistClosed = true;
     return { slots: nextSlots, message: "You're checked in. Enjoy your session!" };
   }
 
@@ -178,8 +332,22 @@ function applyLocalAction(action, currentSlots, slotId, bookingCode) {
     if (target.status !== "booked" || target.bookingCode !== bookingCode) {
       throw new Error("This reservation can't be cancelled.");
     }
+    if (target.studentId && target.studentId !== residentId) {
+      throw new Error("This reservation belongs to another resident.");
+    }
     if (nowMs >= new Date(target.startAt).getTime()) {
       throw new Error("A session can't be cancelled once it has started.");
+    }
+    if (
+      target.waitlist?.length &&
+      promoteLocalWaitlist(
+        target,
+        nextSlots,
+        new Date(nowMs),
+        new Date(Math.max(nowMs, new Date(target.startAt).getTime()) + WAITLIST_CHECK_IN_MINUTES * 60 * 1000)
+      )
+    ) {
+      return { slots: nextSlots, message: "Reservation cancelled. The first waitlisted resident has been offered the session." };
     }
     target.status = "available";
     target.bookingCode = null;
@@ -187,6 +355,8 @@ function applyLocalAction(action, currentSlots, slotId, bookingCode) {
     target.checkInDeadline = null;
     target.studentId = null;
     target.checkInAt = null;
+    target.waitlist = [];
+    target.waitlistClosed = true;
     return {
       slots: nextSlots,
       message: "Reservation cancelled. The session is available again."
@@ -196,13 +366,13 @@ function applyLocalAction(action, currentSlots, slotId, bookingCode) {
   throw new Error("Unknown action.");
 }
 
-async function postAction(action, slots, slotId, bookingCode) {
+async function postAction(action, slots, slotId, bookingCode, studentId) {
   let response;
   try {
     response = await fetch(`/api/${action}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ slots, slotId, bookingCode })
+      body: JSON.stringify({ slots, slotId, bookingCode, studentId })
     });
   } catch (error) {
     throw new Error(`Local API connection failed: ${error.message}`);
@@ -231,6 +401,7 @@ async function postAction(action, slots, slotId, bookingCode) {
 export default function App() {
   const [slots, setSlots] = useState(loadSlots);
   const slotsRef = useRef(slots);
+  const [residentId] = useState(loadResidentId);
   const [ownedBookings, setOwnedBookings] = useState(loadOwnedBookings);
   const [selectedGeyser, setSelectedGeyser] = useState(GEYSERS[0].id);
   const [slotFilter, setSlotFilter] = useState("all");
@@ -249,17 +420,17 @@ export default function App() {
   const refreshExpiry = useCallback(async () => {
     const schedule = generateDailySlots(new Date(), GEYSERS, slotsRef.current);
     try {
-      const result = await postAction("expire", schedule);
+      const result = await postAction("expire", schedule, null, null, residentId);
       saveSlots(result.slots);
       setBackendOnline(true);
       setLastUpdated(new Date());
     } catch {
-      const localResult = applyLocalAction("expire", schedule);
+      const localResult = applyLocalAction("expire", schedule, null, null, residentId);
       saveSlots(localResult.slots);
       setBackendOnline(false);
       setLastUpdated(new Date());
     }
-  }, [saveSlots]);
+  }, [residentId, saveSlots]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(slots));
@@ -292,6 +463,11 @@ export default function App() {
     [clock, todaysSlots]
   );
 
+  const userBookingsToday = useMemo(
+    () => dailyBookingCount(slots, residentId, new Date(clock)),
+    [clock, residentId, slots]
+  );
+
   const summary = useMemo(() => {
     const available = upcomingWindow.filter(
       (slot) => slot.status === "available" && new Date(slot.startAt) > clock
@@ -304,9 +480,11 @@ export default function App() {
         ownedBookings[slot.id] &&
         ownedBookings[slot.id] === slot.bookingCode &&
         (slot.status === "booked" || slot.status === "checked_in")
+    ).length + upcomingWindow.filter(
+      (slot) => slot.waitlist?.some((entry) => entry.studentId === residentId)
     ).length;
     return { available, booked, mine };
-  }, [clock, ownedBookings, upcomingWindow]);
+  }, [clock, ownedBookings, residentId, upcomingWindow]);
 
   const filteredSlots = useMemo(() => {
     if (slotFilter === "available") {
@@ -319,13 +497,16 @@ export default function App() {
     if (slotFilter === "mine") {
       return upcomingWindow.filter(
         (slot) =>
-          ownedBookings[slot.id] &&
-          ownedBookings[slot.id] === slot.bookingCode &&
-          (slot.status === "booked" || slot.status === "checked_in")
+          (
+            ownedBookings[slot.id] &&
+            ownedBookings[slot.id] === slot.bookingCode &&
+            (slot.status === "booked" || slot.status === "checked_in")
+          ) ||
+          slot.waitlist?.some((entry) => entry.studentId === residentId)
       );
     }
     return upcomingWindow;
-  }, [clock, ownedBookings, slotFilter, upcomingWindow]);
+  }, [clock, ownedBookings, residentId, slotFilter, upcomingWindow]);
 
   async function handleAction(action, slot) {
     setBusySlot(slot.id);
@@ -333,31 +514,37 @@ export default function App() {
     try {
       let result;
       if (backendOnline === false) {
-        result = applyLocalAction(action, slots, slot.id, slot.bookingCode);
+        result = applyLocalAction(action, slots, slot.id, slot.bookingCode, residentId);
       } else {
         try {
-          result = await postAction(action, slots, slot.id, slot.bookingCode);
+          result = await postAction(action, slots, slot.id, slot.bookingCode, residentId);
           setBackendOnline(true);
         } catch (apiError) {
           if (apiError.status && apiError.status < 500) {
             throw apiError;
           }
           setBackendOnline(false);
-          result = applyLocalAction(action, slots, slot.id, slot.bookingCode);
+          result = applyLocalAction(action, slots, slot.id, slot.bookingCode, residentId);
         }
       }
       saveSlots(result.slots);
       setLastUpdated(new Date());
-      if (action === "book") {
-        const bookedSlot = result.slots.find((item) => item.id === slot.id);
-        if (bookedSlot?.bookingCode) {
+      if (action === "book" || action === "waitlist") {
+        const updatedSlot = result.slots.find((item) => item.id === slot.id);
+        const ownWaitlistEntry = updatedSlot?.waitlist?.find(
+          (entry) => entry.studentId === residentId
+        );
+        const bookingCode = action === "book"
+          ? updatedSlot?.bookingCode
+          : ownWaitlistEntry?.bookingCode;
+        if (bookingCode) {
           setOwnedBookings((current) => {
-            const next = { ...current, [slot.id]: bookedSlot.bookingCode };
+            const next = { ...current, [slot.id]: bookingCode };
             localStorage.setItem(OWNED_BOOKINGS_KEY, JSON.stringify(next));
             return next;
           });
         }
-        setSlotFilter("mine");
+        if (action === "book") setSlotFilter("mine");
       } else if (action === "cancel") {
         setOwnedBookings((current) => {
           const next = { ...current };
@@ -392,18 +579,39 @@ export default function App() {
           initial={{ y: -20, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           transition={{ duration: 0.6 }}
-          className="h-24 flex items-center justify-between border-b border-white/10"
+          className="min-h-24 py-3 flex flex-wrap items-center justify-between gap-y-3 border-b border-white/10"
         >
-          <a className="brand group" href="/" aria-label="ThermaSync home">
+          <a className="brand group" href="/" aria-label="ThermoSync home">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-ice-blue to-slate-blue flex items-center justify-center shadow-lg shadow-ice-blue/20 group-hover:scale-105 transition-transform">
               <ThermometerSnowflake className="w-5 h-5 text-deep-navy" />
             </div>
-            <span>therma<span className="text-ice-blue">sync</span></span>
+            <span>Thermo<span className="text-ice-blue">Sync</span></span>
           </a>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 sm:gap-4">
+            <div className="glass rounded-xl px-2.5 py-2 sm:px-3.5 flex items-center gap-2 sm:gap-3">
+              <Calendar className="w-4 h-4 text-ice-blue flex-shrink-0" />
+              <div className="leading-tight">
+                <span className="block text-[9px] font-bold uppercase tracking-widest text-ice-blue/80">
+                  Today
+                </span>
+                <span className="block text-[11px] sm:text-xs font-semibold text-frost">
+                  {formatTodayDate(new Date(clock))}
+                </span>
+              </div>
+              <span className="h-7 w-px bg-white/10" />
+              <div className="flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-ice-blue/80" />
+                <time
+                  className="text-[11px] sm:text-xs font-semibold tabular-nums text-frost/80"
+                  dateTime={new Date(clock).toISOString()}
+                >
+                  {formatTime(new Date(clock))}
+                </time>
+              </div>
+            </div>
             <div
-              className={`glass px-4 py-2 rounded-full flex items-center gap-2.5 text-xs font-medium ${
+              className={`glass px-2.5 sm:px-4 py-2 rounded-full flex items-center gap-2.5 text-xs font-medium ${
                 backendOnline === false ? "border-amber-400/30 text-amber-200" : "text-frost/80"
               }`}
               title={
@@ -419,7 +627,7 @@ export default function App() {
                     : "bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.5)]"
                 }`}
               />
-              <span>
+              <span className="hidden sm:inline">
                 {backendOnline === null
                   ? "Connecting..."
                   : backendOnline
@@ -499,7 +707,7 @@ export default function App() {
               <div className="flex justify-between items-center px-3 pt-2">
                 <div className="flex items-center gap-2">
                   <div className="w-3 h-3 rounded-full bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.8)] animate-pulse" />
-                  <span className="text-[10px] tracking-widest uppercase font-mono text-cyan-300">ThermaSync Pro</span>
+                  <span className="text-[10px] tracking-widest uppercase font-mono text-cyan-300">ThermoSync Pro</span>
                 </div>
                 <span className="text-xs font-bold text-ice-blue bg-white/5 px-2.5 py-1 rounded-full border border-white/10">{currentGeyser?.temp}</span>
               </div>
@@ -594,6 +802,9 @@ export default function App() {
                 <p className="text-xs text-frost/60 mt-0.5">
                   <span className="text-ice-blue font-semibold">{summary.available} open</span> · {summary.booked} reserved · {summary.mine} mine
                 </p>
+                <p className="text-[11px] text-frost/50 mt-1">
+                  {userBookingsToday}/{MAX_BOOKINGS_PER_DAY} daily bookings used
+                </p>
               </div>
 
               <div className="flex items-center gap-2 text-xs text-frost/60 bg-white/5 px-3.5 py-1.5 rounded-full border border-white/10 w-fit">
@@ -673,11 +884,16 @@ export default function App() {
               const start = new Date(slot.startAt);
               const isAvailable = slot.status === "available" && start > new Date(clock);
               const isStarted = start.getTime() <= clock;
+              const waitlistIndex = (slot.waitlist || []).findIndex(
+                (entry) => entry.studentId === residentId
+              );
+              const isWaitlisted = waitlistIndex >= 0;
               const isMine =
                 ownedBookings[slot.id] === slot.bookingCode &&
                 (slot.status === "booked" || slot.status === "checked_in");
               let statusLabel = "Unavailable";
               if (isAvailable) statusLabel = "Available";
+              else if (isWaitlisted) statusLabel = `Waitlist #${waitlistIndex + 1}`;
               else if (isMine) statusLabel = slot.status === "checked_in" ? "In Use" : "Your Slot";
               else if (slot.status === "booked") statusLabel = "Reserved";
               else if (slot.status === "checked_in") statusLabel = "In Use";
@@ -729,6 +945,12 @@ export default function App() {
                           Check-in PIN: <span className="text-ice-blue font-bold tracking-widest bg-white/5 px-2 py-0.5 rounded border border-white/10">{slot.bookingCode}</span>
                         </div>
                       )}
+                      {slot.waitlist?.length > 0 && (
+                        <div className="text-[11px] text-frost/50 mt-1">
+                          {slot.waitlist.length} {slot.waitlist.length === 1 ? "resident" : "residents"} waiting
+                          {isWaitlisted ? ` · your position is ${waitlistIndex + 1}` : ""}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -736,10 +958,17 @@ export default function App() {
                     {isAvailable ? (
                       <button
                         onClick={() => handleAction("book", slot)}
-                        disabled={busySlot === slot.id}
+                        disabled={
+                          busySlot === slot.id ||
+                          userBookingsToday >= MAX_BOOKINGS_PER_DAY
+                        }
                         className="btn-primary text-xs flex items-center gap-2 py-2.5 px-5 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        {busySlot === slot.id ? "Reserving..." : "Reserve Slot"}
+                        {busySlot === slot.id
+                          ? "Reserving..."
+                          : userBookingsToday >= MAX_BOOKINGS_PER_DAY
+                            ? "Daily limit reached"
+                            : "Reserve Slot"}
                         <ChevronRight className="w-4 h-4" />
                       </button>
                     ) : isMine && slot.status === "booked" ? (
@@ -771,6 +1000,24 @@ export default function App() {
                       <span className="text-xs font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3.5 py-2 rounded-lg">
                         Checked In Successfully ✓
                       </span>
+                    ) : slot.status === "booked" && !isMine && !slot.waitlistClosed ? (
+                      <button
+                        onClick={() => handleAction("waitlist", slot)}
+                        disabled={
+                          isWaitlisted ||
+                          userBookingsToday >= MAX_BOOKINGS_PER_DAY ||
+                          busySlot === slot.id
+                        }
+                        className="btn-secondary text-xs py-2.5 px-4 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {busySlot === slot.id
+                          ? "Joining..."
+                          : isWaitlisted
+                            ? `Waitlist #${waitlistIndex + 1}`
+                            : userBookingsToday >= MAX_BOOKINGS_PER_DAY
+                              ? "Daily limit reached"
+                              : "Join waitlist"}
+                      </button>
                     ) : (
                       <span className="text-xs text-frost/40 font-medium px-3 py-2">
                         {slot.status === "checked_in" ? "Currently in use" : "Unavailable"}
@@ -818,7 +1065,7 @@ export default function App() {
             <div className="space-y-1">
               <div className="font-bold text-frost">Important Residence Guidelines</div>
               <p className="leading-relaxed">
-                Please check in within {CHECK_IN_GRACE_MINUTES} minutes of your slot start to avoid forfeiture. Always respect the {REHEAT_COOLDOWN_MINUTES}-minute reheating gap to ensure consistent water temperature for everyone.
+                Each resident can reserve up to {MAX_BOOKINGS_PER_DAY} sessions per day. Check in within {CHECK_IN_GRACE_MINUTES} minutes or the first waitlisted resident gets a {WAITLIST_CHECK_IN_MINUTES}-minute check-in offer; after that, the session closes. Keep the {REHEAT_COOLDOWN_MINUTES}-minute reheating gap between sessions.
               </p>
               <p className="text-[11px] text-frost/50 pt-1">
                 {currentGeyser?.location} · Schedule refreshes automatically every 15 seconds
@@ -833,7 +1080,7 @@ export default function App() {
             <div className="w-6 h-6 rounded-lg bg-ice-blue flex items-center justify-center text-deep-navy font-bold">
               TS
             </div>
-            <span className="font-display font-bold text-frost">ThermaSync</span>
+            <span className="font-display font-bold text-frost">ThermoSync</span>
           </div>
 
           <p className="text-center sm:text-left">

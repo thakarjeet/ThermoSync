@@ -37,7 +37,10 @@ export function generateDailySlots(date, geysers, savedSlots = []) {
           status: "available",
           bookingCode: null,
           bookedAt: null,
-          checkInDeadline: null
+          checkInDeadline: null,
+          waitlist: [],
+          waitlistClosed: false,
+          bookingHistory: []
         };
 
         const savedSlot = savedById.get(id);
@@ -49,7 +52,10 @@ export function generateDailySlots(date, geysers, savedSlots = []) {
                 bookingCode: savedSlot.bookingCode ?? freshSlot.bookingCode,
                 bookedAt: savedSlot.bookedAt ?? freshSlot.bookedAt,
                 checkInDeadline: savedSlot.checkInDeadline ?? freshSlot.checkInDeadline,
-                studentId: savedSlot.studentId
+                studentId: savedSlot.studentId,
+                waitlist: savedSlot.waitlist ?? freshSlot.waitlist,
+                waitlistClosed: savedSlot.waitlistClosed ?? freshSlot.waitlistClosed,
+                bookingHistory: savedSlot.bookingHistory ?? freshSlot.bookingHistory
               }
             : freshSlot
         );

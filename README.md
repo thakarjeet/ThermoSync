@@ -1,6 +1,6 @@
 # ThermoSync
 
-ThermoSync helps hostel residents reserve hot-water sessions instead of waiting in a queue. The demo has two sample geysers, 20-minute sessions with a 2-minute cooldown, booking codes, check-in, and automatic no-show expiry. Sessions are generated for the whole local calendar day from midnight to 1 AM and from 5 AM to midnight; there are no bookings during 1–5 AM quiet hours. The interface shows the next 10 sessions for the selected geyser, with the window advancing as sessions end.
+ThermoSync helps hostel residents reserve hot-water sessions instead of waiting in a queue. The demo has two sample geysers, 20-minute sessions with a 2-minute cooldown, a two-booking daily limit, booking codes, check-in, per-slot waitlists, and automatic no-show expiry. Sessions are generated for the whole local calendar day from midnight to 1 AM and from 5 AM to midnight; there are no bookings during 1–5 AM quiet hours. The interface shows the next 10 sessions for the selected geyser, with the window advancing as sessions end.
 
 ## What this version does
 
@@ -8,6 +8,8 @@ ThermoSync helps hostel residents reserve hot-water sessions instead of waiting 
 - Generates the full daily schedule automatically, leaving the 1–5 AM quiet-hours window empty.
 - Schedules 20-minute sessions at 22-minute intervals to leave a 2-minute cooldown.
 - Limits the visible list to the next 10 sessions and brings the 11th into view when the first session ends.
+- Limits each browser resident ID to two bookings per day.
+- Lets a resident join an occupied session's waitlist; if the booked resident misses the three-minute check-in grace, the first eligible waitlisted resident gets a two-minute check-in offer. The session closes if that offer expires.
 - Filters the schedule by all sessions, available sessions, and reservations made in this browser.
 - Sends booking, check-in, cancellation, and expiry actions through an AWS SAM local Lambda API.
 - Blocks a slot that is already reserved in the current browser's saved schedule.
@@ -16,7 +18,7 @@ ThermoSync helps hostel residents reserve hot-water sessions instead of waiting 
 - Saves the demo schedule in this browser's `localStorage`.
 - Shows API connection state, last refresh time, empty states, and a manual refresh control.
 
-This is a hackathon prototype, not a production booking system. The browser holds a saved copy of the demo schedule, while the local SAM process serializes booking mutations with a process-level lock. Separate processes or deployed Lambda instances do not share that in-memory state, and no DynamoDB table is currently configured. Do not use it to coordinate a real hostel geyser. The project is not deployed to AWS and does not control physical equipment.
+This is a hackathon prototype, not a production booking system. Each browser uses a persistent locally generated resident ID; this is not authentication, and a user can bypass the limit by clearing browser storage or changing the client. The browser holds a saved copy of the demo schedule, while the local SAM process serializes booking mutations with a process-level lock. Separate processes or deployed Lambda instances do not share that in-memory state, and no DynamoDB table is currently configured. Do not use it to coordinate a real hostel geyser. The project is not deployed to AWS and does not control physical equipment.
 
 ## Run locally
 
@@ -74,8 +76,9 @@ Create a feature branch for each change and merge it into `main` after review. N
 4. Cancel a future reservation and show that the slot becomes available again.
 5. Explain that check-in becomes available at the reserved session time; then demonstrate check-in with a session whose time has arrived.
 6. Try to reserve the same slot again and show that the API rejects it.
-7. Explain the three-minute check-in window, 20-minute session duration, and two-minute cooldown.
-8. Show SAM running the Lambda locally and say clearly that this build is not deployed.
+7. Demonstrate the two-booking daily cap and waitlist promotion after the three-minute check-in grace, including the waitlisted resident's two-minute offer.
+8. Explain the 20-minute session duration and two-minute cooldown.
+9. Show SAM running the Lambda locally and say clearly that this build is not deployed.
 
 For the event submission, list the coding assistants used, credit outside code/assets, publish the repository, and provide a YouTube demo under three minutes. Confirm the final deadline and submission form on the event page.
 

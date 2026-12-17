@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: ThermaSync local-first hostel hot-water slot booking API
+Description: ThermoSync local-first hostel hot-water slot booking API
 
 Globals:
   Function:
@@ -15,7 +15,7 @@ Parameters:
     Description: Required cooldown interval between sessions for each geyser.
 
 Resources:
-  ThermaSyncApi:
+  ThermoSyncApi:
     Type: AWS::Serverless::Api
     Properties:
       StageName: local
@@ -29,11 +29,11 @@ Resources:
       Runtime: python3.12
       Environment:
         Variables:
-          THERMASYNC_REHEATING_GAP_MINUTES: !Ref ReheatingGapMinutes
+          THERMOSYNC_REHEATING_GAP_MINUTES: !Ref ReheatingGapMinutes
       Events:
         Api:
           Type: Api
           Properties:
-            RestApiId: !Ref ThermaSyncApi
+            RestApiId: !Ref ThermoSyncApi
             Path: /api/{proxy+}
             Method: ANY
