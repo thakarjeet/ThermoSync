@@ -1,6 +1,6 @@
-# ThermaSync
+# ThermoSync
 
-ThermaSync helps hostel residents reserve hot-water sessions instead of waiting in a queue. The demo has two sample geysers, 20-minute sessions with a 2-minute cooldown, booking codes, check-in, and automatic no-show expiry. Sessions are generated for the whole local calendar day from midnight to 1 AM and from 5 AM to midnight; there are no bookings during 1–5 AM quiet hours. The interface shows the next 10 sessions for the selected geyser, with the window advancing as sessions end.
+ThermoSync helps hostel residents reserve hot-water sessions instead of waiting in a queue. The demo has two sample geysers, 20-minute sessions with a 2-minute cooldown, booking codes, check-in, and automatic no-show expiry. Sessions are generated for the whole local calendar day from midnight to 1 AM and from 5 AM to midnight; there are no bookings during 1–5 AM quiet hours. The interface shows the next 10 sessions for the selected geyser, with the window advancing as sessions end.
 
 ## What this version does
 
