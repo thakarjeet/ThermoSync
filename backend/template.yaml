@@ -1,0 +1,29 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: ThermaSync local-first hostel hot-water slot booking API
+
+Globals:
+  Function:
+    Timeout: 10
+    MemorySize: 128
+
+Resources:
+  ThermaSyncApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: local
+      EndpointConfiguration: REGIONAL
+
+  BookingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: app.handler
+      Runtime: python3.12
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ThermaSyncApi
+            Path: /api/{proxy+}
+            Method: ANY

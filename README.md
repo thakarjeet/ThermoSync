@@ -1,0 +1,66 @@
+# ThermaSync
+
+ThermaSync helps hostel residents reserve short hot-water sessions instead of waiting in a queue. The demo has two sample geysers, 10-minute sessions, a 5-minute reheating gap, booking codes, check-in, and automatic no-show expiry.
+
+## What this version does
+
+- Shows upcoming sample sessions for two geysers.
+- Sends booking and check-in actions through an AWS SAM local Lambda API.
+- Blocks a slot that is already reserved in the current browser's saved schedule.
+- Expires a reservation when its check-in window passes.
+- Saves the demo schedule in this browser's `localStorage`.
+
+This is a hackathon prototype, not a production booking system. The browser currently holds the shared demo schedule; separate browsers do not share reservations, and the API does not provide a database-backed atomic lock. Do not use it to coordinate a real hostel geyser. The project is not deployed to AWS and does not control physical equipment.
+
+## Run locally
+
+Prerequisites: Node.js/npm, AWS SAM CLI, and Docker Desktop running. No AWS account, AWS CLI credentials, or payment method is needed for local SAM commands.
+
+Open two PowerShell terminals in the repo folder.
+
+**Terminal 1 — start the Lambda API using SAM:**
+
+```powershell
+sam build --template-file backend\template.yaml
+sam local start-api --template-file backend\template.yaml --port 3001
+```
+
+Leave this terminal open. SAM uses Docker to run the Lambda function locally.
+
+**Terminal 2 — start the website:**
+
+```powershell
+npm install
+npm run dev
+```
+
+Open the localhost URL Vite prints (usually `http://localhost:5173`). The Vite development server forwards `/api` requests to SAM on port 3001.
+
+If you see **Local API offline**, check that Docker Desktop is running and that Terminal 1 still shows SAM listening on port 3001. Do not run `sam deploy`; that is not part of this local setup.
+
+## Local backend tests
+
+With Python 3 installed:
+
+```powershell
+python -m unittest discover -s backend\tests
+```
+
+## Team workflow
+
+- UI: work on `src\App.jsx` and `src\styles.css`.
+- Backend: work on `backend\src\app.py` and `backend\template.yaml`.
+- QA/demo: run the checklist below, maintain sample data, README, writeup, and demo.
+
+Create a feature branch for each change and merge it into `main` after review. Never add AWS keys, passwords, real student data, or `.env` secrets to Git.
+
+## Demo checklist
+
+1. Select a geyser and reserve an available session.
+2. Show the generated check-in code.
+3. Check in and show the changed status.
+4. Try to reserve the same slot again and show that the API rejects it.
+5. Explain the three-minute check-in window and five-minute reheating gap.
+6. Show SAM running the Lambda locally and say clearly that this build is not deployed.
+
+For the event submission, list the coding assistants used, credit outside code/assets, publish the repository, and provide a YouTube demo under three minutes. Confirm the final deadline and submission form on the event page.

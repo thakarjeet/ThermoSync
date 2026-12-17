@@ -115,6 +115,11 @@ dist
 
 # Serverless directories
 .serverless/
+.aws-sam/
+
+# Local development data and secrets
+.env.*
+!.env.example
 
 # FuseBox cache
 .fusebox/
