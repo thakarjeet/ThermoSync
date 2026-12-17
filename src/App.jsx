@@ -672,9 +672,18 @@ export default function App() {
             {filteredSlots.map((slot) => {
               const start = new Date(slot.startAt);
               const isAvailable = slot.status === "available" && start > new Date(clock);
+              const isStarted = start.getTime() <= clock;
               const isMine =
                 ownedBookings[slot.id] === slot.bookingCode &&
                 (slot.status === "booked" || slot.status === "checked_in");
+              let statusLabel = "Unavailable";
+              if (isAvailable) statusLabel = "Available";
+              else if (isMine) statusLabel = slot.status === "checked_in" ? "In Use" : "Your Slot";
+              else if (slot.status === "booked") statusLabel = "Reserved";
+              else if (slot.status === "checked_in") statusLabel = "In Use";
+              else if (slot.status === "missed") statusLabel = "Missed";
+              else if (slot.status === "completed") statusLabel = "Session ended";
+              else if (isStarted) statusLabel = "Session in progress";
               const deadline = slot.checkInDeadline ? new Date(slot.checkInDeadline) : null;
               const checkInExpired = Boolean(deadline && clock > deadline.getTime());
               const canCheckIn =
@@ -710,7 +719,7 @@ export default function App() {
                               : "bg-white/5 text-frost/50 border border-white/10"
                         }`}>
                           <span className={`w-1.5 h-1.5 rounded-full ${isAvailable ? "bg-emerald-400" : isMine ? "bg-ice-blue" : "bg-frost/40"}`} />
-                          {isAvailable ? "Available" : isMine ? "Your Slot" : slot.status === "checked_in" ? "In Use" : "Reserved"}
+                          {statusLabel}
                         </span>
                         <span className="text-xs text-frost/50">· {SLOT_DURATION_MINUTES} mins</span>
                       </div>
