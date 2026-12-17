@@ -5,10 +5,13 @@ ThermaSync helps hostel residents reserve short hot-water sessions instead of wa
 ## What this version does
 
 - Shows upcoming sample sessions for two geysers.
-- Sends booking and check-in actions through an AWS SAM local Lambda API.
+- Filters the schedule by all sessions, available sessions, and reservations made in this browser.
+- Sends booking, check-in, cancellation, and expiry actions through an AWS SAM local Lambda API.
 - Blocks a slot that is already reserved in the current browser's saved schedule.
+- Allows the current browser to cancel its upcoming reservation and check in once the session starts.
 - Expires a reservation when its check-in window passes.
 - Saves the demo schedule in this browser's `localStorage`.
+- Shows API connection state, last refresh time, empty states, and a manual refresh control.
 
 This is a hackathon prototype, not a production booking system. The browser holds a saved copy of the demo schedule, while the local SAM process serializes booking mutations with a process-level lock. Separate processes or deployed Lambda instances do not share that in-memory state, and no DynamoDB table is currently configured. Do not use it to coordinate a real hostel geyser. The project is not deployed to AWS and does not control physical equipment.
 
@@ -56,11 +59,13 @@ Create a feature branch for each change and merge it into `main` after review. N
 
 ## Demo checklist
 
-1. Select a geyser and reserve an available session.
+1. Select a geyser, filter available sessions, and reserve one.
 2. Show the generated check-in code.
-3. Check in and show the changed status.
-4. Try to reserve the same slot again and show that the API rejects it.
-5. Explain the three-minute check-in window and five-minute reheating gap.
-6. Show SAM running the Lambda locally and say clearly that this build is not deployed.
+3. Open **My reservations** and show the saved reservation.
+4. Cancel a future reservation and show that the slot becomes available again.
+5. Explain that check-in becomes available at the reserved session time; then demonstrate check-in with a session whose time has arrived.
+6. Try to reserve the same slot again and show that the API rejects it.
+7. Explain the three-minute check-in window and five-minute reheating gap.
+8. Show SAM running the Lambda locally and say clearly that this build is not deployed.
 
 For the event submission, list the coding assistants used, credit outside code/assets, publish the repository, and provide a YouTube demo under three minutes. Confirm the final deadline and submission form on the event page.

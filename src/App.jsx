@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const STORAGE_KEY = "thermasync-slots-v1";
+const OWNED_BOOKINGS_KEY = "thermasync-my-bookings-v1";
 const CHECK_IN_GRACE_MINUTES = 3;
 const GEYSERS = [
   { id: "wing-a", name: "North Wing", location: "Block A · Ground floor" },
@@ -46,6 +47,16 @@ function loadSlots() {
     console.warn("Could not read the saved demo schedule; starting a fresh one.", error);
   }
   return makeInitialSlots();
+}
+
+function loadOwnedBookings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(OWNED_BOOKINGS_KEY));
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) return saved;
+  } catch (error) {
+    console.warn("Could not read this browser's saved bookings.", error);
+  }
+  return {};
 }
 
 function formatTime(value) {
@@ -96,11 +107,14 @@ async function postAction(action, slots, slotId, bookingCode) {
 function App() {
   const [slots, setSlots] = useState(loadSlots);
   const slotsRef = useRef(slots);
+  const [ownedBookings, setOwnedBookings] = useState(loadOwnedBookings);
   const [selectedGeyser, setSelectedGeyser] = useState(GEYSERS[0].id);
+  const [slotFilter, setSlotFilter] = useState("all");
   const [notice, setNotice] = useState(null);
   const [busySlot, setBusySlot] = useState(null);
   const [backendOnline, setBackendOnline] = useState(null);
   const [clock, setClock] = useState(Date.now());
+  const [lastUpdated, setLastUpdated] = useState(null);
 
   const saveSlots = useCallback((nextSlots) => {
     slotsRef.current = nextSlots;
@@ -113,6 +127,7 @@ function App() {
       const result = await postAction("expire", slotsRef.current);
       saveSlots(result.slots);
       setBackendOnline(true);
+      setLastUpdated(new Date());
     } catch (error) {
       setBackendOnline(false);
       setNotice({
@@ -147,9 +162,36 @@ function App() {
     const available = todaysSlots.filter(
       (slot) => slot.status === "available" && new Date(slot.startAt) > clock
     ).length;
-    const booked = todaysSlots.filter((slot) => slot.status === "booked").length;
-    return { available, booked };
-  }, [clock, todaysSlots]);
+    const booked = todaysSlots.filter(
+      (slot) => slot.status === "booked" || slot.status === "checked_in"
+    ).length;
+    const mine = todaysSlots.filter(
+      (slot) =>
+        ownedBookings[slot.id] &&
+        ownedBookings[slot.id] === slot.bookingCode &&
+        (slot.status === "booked" || slot.status === "checked_in")
+    ).length;
+    return { available, booked, mine };
+  }, [clock, ownedBookings, todaysSlots]);
+
+  const filteredSlots = useMemo(() => {
+    if (slotFilter === "available") {
+      return todaysSlots.filter(
+        (slot) =>
+          slot.status === "available" &&
+          new Date(slot.startAt).getTime() > clock
+      );
+    }
+    if (slotFilter === "mine") {
+      return todaysSlots.filter(
+        (slot) =>
+          ownedBookings[slot.id] &&
+          ownedBookings[slot.id] === slot.bookingCode &&
+          (slot.status === "booked" || slot.status === "checked_in")
+      );
+    }
+    return todaysSlots;
+  }, [clock, ownedBookings, slotFilter, todaysSlots]);
 
   async function handleAction(action, slot) {
     setBusySlot(slot.id);
@@ -158,6 +200,26 @@ function App() {
       const result = await postAction(action, slots, slot.id, slot.bookingCode);
       saveSlots(result.slots);
       setBackendOnline(true);
+      setLastUpdated(new Date());
+      if (action === "book") {
+        const bookedSlot = result.slots.find((item) => item.id === slot.id);
+        if (bookedSlot?.bookingCode) {
+          setOwnedBookings((current) => {
+            const next = { ...current, [slot.id]: bookedSlot.bookingCode };
+            localStorage.setItem(OWNED_BOOKINGS_KEY, JSON.stringify(next));
+            return next;
+          });
+        }
+        setSlotFilter("mine");
+      } else if (action === "cancel") {
+        setOwnedBookings((current) => {
+          const next = { ...current };
+          delete next[slot.id];
+          localStorage.setItem(OWNED_BOOKINGS_KEY, JSON.stringify(next));
+          return next;
+        });
+        setSlotFilter("all");
+      }
       setNotice({ kind: "success", text: result.message });
     } catch (error) {
       setNotice({ kind: "error", text: error.message });
@@ -187,6 +249,16 @@ function App() {
             : backendOnline
               ? "Local API connected"
               : "Local API offline"}
+          <button
+            className="refresh-button"
+            type="button"
+            onClick={refreshExpiry}
+            aria-label="Refresh session status"
+            title="Refresh session status"
+            disabled={backendOnline === null}
+          >
+            ↻
+          </button>
         </div>
       </header>
 
@@ -253,7 +325,30 @@ function App() {
             <h3>Available sessions</h3>
             <p>{summary.available} open <span>·</span> {summary.booked} reserved</p>
           </div>
-          <div className="legend"><span /> Available <span className="legend-booked" /> Reserved</div>
+          <div className="sync-label">
+            <span className="sync-dot" />
+            {lastUpdated
+              ? `Updated ${new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(lastUpdated)}`
+              : "Checking schedule"}
+          </div>
+        </div>
+
+        <div className="slot-filters" role="tablist" aria-label="Filter sessions">
+          {[
+            { id: "all", label: "All sessions", count: todaysSlots.length },
+            { id: "available", label: "Available", count: summary.available },
+            { id: "mine", label: "My reservations", count: summary.mine }
+          ].map((filter) => (
+            <button
+              className={`filter-chip ${slotFilter === filter.id ? "active" : ""}`}
+              key={filter.id}
+              onClick={() => setSlotFilter(filter.id)}
+              role="tab"
+              aria-selected={slotFilter === filter.id}
+            >
+              {filter.label}<span>{filter.count}</span>
+            </button>
+          ))}
         </div>
 
         {notice && (
@@ -265,12 +360,21 @@ function App() {
         )}
 
         <div className="slot-list">
-          {todaysSlots.map((slot) => {
+          {filteredSlots.map((slot) => {
             const start = new Date(slot.startAt);
             const end = new Date(slot.endAt);
             const isPast = end <= new Date(clock);
             const isAvailable = slot.status === "available" && start > new Date(clock);
-            const isMine = slot.bookingCode && slot.status === "booked";
+            const isMine =
+              ownedBookings[slot.id] === slot.bookingCode &&
+              (slot.status === "booked" || slot.status === "checked_in");
+            const deadline = slot.checkInDeadline ? new Date(slot.checkInDeadline) : null;
+            const canCheckIn =
+              slot.status === "booked" &&
+              isMine &&
+              start.getTime() <= clock &&
+              deadline &&
+              clock <= deadline.getTime();
             return (
               <article className={`slot-card ${!isAvailable ? "not-available" : ""}`} key={slot.id}>
                 <div className="slot-time">
@@ -287,7 +391,9 @@ function App() {
                             slot.status === "completed" ? "Session ended" :
                             isPast ? "Session ended" : "Unavailable"}
                   </span>
-                  {isMine && <span className="booking-code">Your code: <b>{slot.bookingCode}</b></span>}
+                  {isMine && slot.status === "booked" && (
+                    <span className="booking-code">Check-in code <b>{slot.bookingCode}</b></span>
+                  )}
                 </div>
                 <div className="slot-action">
                   {isAvailable ? (
@@ -298,14 +404,32 @@ function App() {
                     >
                       {busySlot === slot.id ? "Booking…" : "Reserve slot"} <span aria-hidden="true">→</span>
                     </button>
-                  ) : isMine ? (
-                    <button
-                      className="checkin-button"
-                      disabled={busySlot === slot.id}
-                      onClick={() => handleAction("check-in", slot)}
-                    >
-                      {busySlot === slot.id ? "Checking in…" : "Check in"}
-                    </button>
+                  ) : isMine && slot.status === "booked" ? (
+                    <div className="reservation-actions">
+                      <button
+                        className="checkin-button"
+                        disabled={!canCheckIn || busySlot === slot.id}
+                        onClick={() => handleAction("check-in", slot)}
+                        title={!canCheckIn ? `Check-in opens at ${formatTime(slot.startAt)}` : "Check in to your session"}
+                      >
+                        {busySlot === slot.id
+                          ? "Checking in…"
+                          : canCheckIn
+                            ? "Check in"
+                            : `Check-in at ${formatTime(slot.startAt)}`}
+                      </button>
+                      {start.getTime() > clock && (
+                        <button
+                          className="cancel-button"
+                          disabled={busySlot === slot.id}
+                          onClick={() => handleAction("cancel", slot)}
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  ) : isMine && slot.status === "checked_in" ? (
+                    <span className="checked-in-label">You're checked in</span>
                   ) : (
                     <span className="unavailable-label">
                       {slot.status === "checked_in" ? "In use" : "Not available"}
@@ -315,6 +439,30 @@ function App() {
               </article>
             );
           })}
+          {filteredSlots.length === 0 && (
+            <div className="empty-state">
+              <span className="empty-icon" aria-hidden="true">
+                {slotFilter === "mine" ? "⌁" : "◷"}
+              </span>
+              <strong>
+                {slotFilter === "mine"
+                  ? "No reservations yet"
+                  : slotFilter === "available"
+                    ? "No open sessions right now"
+                    : "No sessions scheduled"}
+              </strong>
+              <span>
+                {slotFilter === "mine"
+                  ? "Reserve a session and it will appear here."
+                  : "Try another geyser or check back in a moment."}
+              </span>
+              {slotFilter === "mine" && (
+                <button className="text-button" onClick={() => setSlotFilter("available")}>
+                  Find an available session <span aria-hidden="true">→</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="booking-note">
