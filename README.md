@@ -21,8 +21,8 @@ Open two PowerShell terminals in the repo folder.
 **Terminal 1 — start the Lambda API using SAM:**
 
 ```powershell
-sam build --template-file backend\template.yaml
-sam local start-api --template-file backend\template.yaml --port 3001
+sam build --template-file backend\template.yaml --region ap-south-1
+sam local start-api --template-file backend\template.yaml --port 3001 --region ap-south-1
 ```
 
 Leave this terminal open. SAM uses Docker to run the Lambda function locally.
