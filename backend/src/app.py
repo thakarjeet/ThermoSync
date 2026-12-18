@@ -1,16 +1,19 @@
 import json
 import os
+import random
 import secrets
 import threading
 from datetime import datetime, timedelta
 
 
+VERSION = "2.2.0"
 CHECK_IN_GRACE_MINUTES = 3
 WAITLIST_CHECK_IN_MINUTES = 2
 MAX_BOOKINGS_PER_DAY = 2
 DEFAULT_REHEAT_GAP_MINUTES = 2
 _STATE_LOCK = threading.RLock()
 _SERVER_SLOTS = None
+_TABLE = None
 _ALLOWED_SLOT_STATUSES = {
     "available",
     "booked",
@@ -406,8 +409,150 @@ def _server_slots(payload_slots):
         return canonical
 
 
+def _demo_tools_enabled():
+    return os.getenv("THERMOSYNC_DEMO_TOOLS", "true").strip().lower() in ("1", "true", "yes")
+
+
+def _table():
+    """DynamoDB table when persistence is configured, otherwise None (in-memory)."""
+    global _TABLE
+    name = os.getenv("THERMOSYNC_TABLE", "").strip()
+    if not name:
+        return None
+    if _TABLE is None:
+        import boto3  # bundled with the Lambda Python runtime
+
+        _TABLE = boto3.resource("dynamodb").Table(name)
+    return _TABLE
+
+
+def _load_state(table):
+    """Load the shared schedule from DynamoDB and return its revision (0 if empty)."""
+    global _SERVER_SLOTS
+    item = table.get_item(Key={"pk": "state"}, ConsistentRead=True).get("Item")
+    if not item:
+        _SERVER_SLOTS = None
+        return 0
+    _SERVER_SLOTS = json.loads(item["slots"])
+    return int(item["rev"])
+
+
+def _save_state(table, slots, revision):
+    try:
+        table.put_item(
+            Item={"pk": "state", "rev": revision + 1, "slots": json.dumps(slots)},
+            ConditionExpression="attribute_not_exists(pk) OR rev = :r",
+            ExpressionAttributeValues={":r": revision},
+        )
+    except Exception as error:
+        if "ConditionalCheckFailed" in type(error).__name__ or "ConditionalCheckFailed" in str(error):
+            raise ApiError(409, "Someone else just updated the schedule. Refreshing...")
+        raise
+
+
+def _fresh_slot(slot):
+    return {
+        "id": slot["id"],
+        "geyserId": slot["geyserId"],
+        "startAt": slot["startAt"],
+        "endAt": slot["endAt"],
+        "status": "available",
+        "bookingCode": None,
+        "bookedAt": None,
+        "checkInDeadline": None,
+        "waitlist": [],
+        "waitlistClosed": False,
+        "bookingHistory": [],
+    }
+
+
+def _reset(slots):
+    for slot in slots:
+        fresh = _fresh_slot(slot)
+        slot.clear()
+        slot.update(fresh)
+    return "Demo data cleared. Every session is available again."
+
+
+def _seed(slots, now, count=10):
+    """Reserve a spread of upcoming sessions for synthetic residents (demo only)."""
+    pool = []
+    for geyser_id in sorted({slot.get("geyserId") for slot in slots}):
+        upcoming = sorted(
+            (
+                slot
+                for slot in slots
+                if slot.get("geyserId") == geyser_id
+                and slot.get("status") == "available"
+                and _parse_time(slot["startAt"]) > now
+            ),
+            key=lambda slot: _parse_time(slot["startAt"]),
+        )
+        pool.extend(upcoming[:14])
+    random.shuffle(pool)
+    booked = []
+    for slot in pool:
+        if len(booked) >= count:
+            break
+        try:
+            _book(slots, slot["id"], now, f"demo-resident-{len(booked) // 2 + 1}")
+        except ApiError:
+            continue
+        booked.append(slot)
+    for index, slot in enumerate(booked[:3]):
+        try:
+            _waitlist(slots, slot["id"], now, f"demo-waiter-{index + 1}")
+        except ApiError:
+            pass
+    return f"Seeded {len(booked)} reservations from other residents."
+
+
+def _health():
+    return {
+        "status": "ok",
+        "service": "thermosync-api",
+        "version": VERSION,
+        "time": _now().isoformat(),
+        "persistence": "dynamodb" if os.getenv("THERMOSYNC_TABLE", "").strip() else "memory",
+        "demoTools": _demo_tools_enabled(),
+        "rules": {
+            "reheatGapMinutes": _reheat_gap_minutes(),
+            "checkInGraceMinutes": CHECK_IN_GRACE_MINUTES,
+            "waitlistOfferMinutes": WAITLIST_CHECK_IN_MINUTES,
+            "maxBookingsPerDay": MAX_BOOKINGS_PER_DAY,
+        },
+    }
+
+
+def _dispatch(action, data, event, slots, now):
+    slot_id = data.get("slotId")
+    student_id = _authenticated_student_id(event)
+    if student_id is None:
+        student_id = data.get("studentId")
+    if action == "book":
+        return _book(slots, slot_id, now, student_id), student_id
+    if action == "waitlist":
+        return _waitlist(slots, slot_id, now, student_id), student_id
+    if action == "check-in":
+        return _check_in(slots, slot_id, data.get("bookingCode"), now, student_id), student_id
+    if action == "cancel":
+        return _cancel(slots, slot_id, data.get("bookingCode"), now, student_id), student_id
+    if action == "expire":
+        return "Sessions refreshed.", student_id
+    if action in ("seed", "reset"):
+        if not _demo_tools_enabled():
+            raise ApiError(403, "Demo tools are disabled on this deployment.")
+        return (_seed(slots, now) if action == "seed" else _reset(slots)), student_id
+    raise ApiError(404, "Unknown API action.")
+
+
 def handler(event, _context):
     try:
+        action = (event.get("path") or "").rstrip("/").split("/")[-1]
+        if event.get("httpMethod") == "OPTIONS":
+            return _response(200, {})
+        if action == "health":
+            return _response(200, _health())
         with _STATE_LOCK:
             body = event.get("body") or "{}"
             if event.get("isBase64Encoded"):
@@ -418,40 +563,21 @@ def handler(event, _context):
             payload_slots = data.get("slots")
             _validate_payload_slots(payload_slots)
 
+            table = _table()
+            revision = _load_state(table) if table else 0
+            before = json.dumps(_SERVER_SLOTS, sort_keys=True)
             slots = _server_slots(payload_slots)
             now = _now()
             _expire_no_shows(slots, now)
-            path = event.get("path", "")
-            action = path.rstrip("/").split("/")[-1]
-            slot_id = data.get("slotId")
-            student_id = _authenticated_student_id(event)
-            if student_id is None:
-                student_id = data.get("studentId")
-            if action == "book":
-                message = _book(slots, slot_id, now, student_id)
-            elif action == "waitlist":
-                message = _waitlist(slots, slot_id, now, student_id)
-            elif action == "check-in":
-                message = _check_in(
-                    slots,
-                    slot_id,
-                    data.get("bookingCode"),
-                    now,
-                    student_id,
-                )
-            elif action == "cancel":
-                message = _cancel(
-                    slots,
-                    slot_id,
-                    data.get("bookingCode"),
-                    now,
-                    student_id,
-                )
-            elif action == "expire":
-                message = "Sessions refreshed."
-            else:
-                raise ApiError(404, "Unknown API action.")
-
+            failure = None
+            try:
+                message, student_id = _dispatch(action, data, event, slots, now)
+            except ApiError as error:
+                failure = error
+            if table and json.dumps(slots, sort_keys=True) != before:
+                _save_state(table, slots, revision)
+            if failure:
+                raise failure
             return _response(
                 200,
                 {"slots": _client_slots(slots, student_id), "message": message},
@@ -465,7 +591,12 @@ def handler(event, _context):
 def _response(status_code, payload):
     return {
         "statusCode": status_code,
-        "headers": {"Content-Type": "application/json"},
+        "headers": {
+            "Content-Type": "application/json",
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "Content-Type,Authorization",
+            "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+        },
         "body": json.dumps(payload),
     }
 

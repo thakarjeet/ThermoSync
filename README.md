@@ -1,85 +1,80 @@
 # ThermoSync
 
-ThermoSync helps hostel residents reserve hot-water sessions instead of waiting in a queue. The demo has two sample geysers, 20-minute sessions with a 2-minute cooldown, a two-booking daily limit, booking codes, check-in, per-slot waitlists, and automatic no-show expiry. Sessions are generated for the whole local calendar day from midnight to 1 AM and from 5 AM to midnight; there are no bookings during 1–5 AM quiet hours. The interface shows the next 10 sessions for the selected geyser, with the window advancing as sessions end.
+Reserve hostel hot-water sessions instead of queueing in the cold. A React + Vite app talks to a Python Lambda that runs locally with **AWS SAM CLI** and deploys to AWS with one command.
 
-## What this version does
+## What's in v2.2
 
-- Shows upcoming sample sessions for two geysers.
-- Generates the full daily schedule automatically, leaving the 1–5 AM quiet-hours window empty.
-- Schedules 20-minute sessions at 22-minute intervals to leave a 2-minute cooldown.
-- Limits the visible list to the next 10 sessions and brings the 11th into view when the first session ends.
-- Limits each browser resident ID to two bookings per day.
-- Lets a resident join an occupied session's waitlist; if the booked resident misses the three-minute check-in grace, the first eligible waitlisted resident gets a two-minute check-in offer. The session closes if that offer expires.
-- Filters the schedule by all sessions, available sessions, and reservations made in this browser.
-- Sends booking, check-in, cancellation, and expiry actions through an AWS SAM local Lambda API.
-- Blocks a slot that is already reserved in the current browser's saved schedule.
-- Allows the current browser to cancel its upcoming reservation and check in once the session starts.
-- Expires a reservation when its check-in window passes.
-- Saves the demo schedule in this browser's `localStorage`.
-- Shows API connection state, last refresh time, empty states, and a manual refresh control.
+**App**
+- Full app shell with a collapsible sidebar (icon rail with tooltips, mobile drawer, geyser switcher with live status dots, nav badges, daily-quota meter, API connection status, light/dark theme). Collapse state, theme and view survive reloads; views are deep-linkable (`#reservations`).
+- **Live status** ring per geyser with a real-time countdown, plus a **Smart pick** (quietest session in the next 4 hours) and **Next open** one-click reserve.
+- **Day at a glance** timeline of every session (open / yours / reserved / live) with quiet hours and a "now" marker.
+- Reserve, waitlist (also during the 3-minute grace), PIN check-in, cancel, **add to calendar (.ics)**, copy PIN, toasts.
+- **My reservations**: active, waitlist position and history.
+- **Insights**: demand-by-hour chart, utilisation, no-show rate, geyser comparison, rules read live from the API.
+- **Demo lab**: one-click "simulate a busy evening" and reset (served by the Lambda), backend health, and a 3-minute demo script.
 
-This is a hackathon prototype, not a production booking system. Each browser uses a persistent locally generated resident ID; this is not authentication, and a user can bypass the limit by clearing browser storage or changing the client. The browser holds a saved copy of the demo schedule, while the local SAM process serializes booking mutations with a process-level lock. Separate processes or deployed Lambda instances do not share that in-memory state, and no DynamoDB table is currently configured. Do not use it to coordinate a real hostel geyser. The project is not deployed to AWS and does not control physical equipment.
+**Backend (Lambda on SAM)**
+- `GET /api/health`, `POST /api/{book|waitlist|check-in|cancel|expire}`, and demo-only `POST /api/{seed|reset}` (switch off with `DemoTools=false`).
+- CORS headers, API throttling, rules unchanged (20-min sessions, 2-min reheat, 2 bookings/day, 3-min check-in grace, 2-min waitlist offer).
+- **Optional DynamoDB persistence** (`PersistState=true`) with optimistic concurrency, so state is shared across Lambda instances once deployed.
+- Falls back to in-browser logic if the API is unreachable.
+
+This is still a hackathon prototype: the resident ID is a per-browser UUID, not authentication, and it does not control physical equipment.
 
 ## Run locally
 
-Prerequisites: Node.js/npm, AWS SAM CLI, and Docker Desktop running. No AWS account, AWS CLI credentials, or payment method is needed for local SAM commands.
+Prerequisites: Node.js, [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html) and Docker running. No AWS account or credentials are needed for local commands.
 
-Open two PowerShell terminals in the repo folder.
+```bash
+# terminal 1 – Lambda API through SAM (uses Docker)
+npm run api            # = cd backend && sam build && sam local start-api   (port 3001 via samconfig.toml)
 
-**Terminal 1 — start the Lambda API using SAM:**
-
-```powershell
-sam build --template-file backend\template.yaml --region ap-south-1
-sam local start-api --template-file backend\template.yaml --port 3001 --region ap-south-1
-```
-
-Leave this terminal open. SAM uses Docker to run the Lambda function locally.
-
-**Terminal 2 — start the website:**
-
-```powershell
+# terminal 2 – website
 npm install
-npm run dev
+npm run dev            # http://localhost:5173, /api is proxied to port 3001
 ```
 
-Open the localhost URL Vite prints (usually `http://localhost:5173`). The Vite development server forwards `/api` requests to SAM on port 3001.
+No Docker? `npm run api:py` serves the **same Lambda handler** through a tiny Python server on port 3001. If no API is running at all, the sidebar shows "Browser demo mode" and everything still works in the browser.
 
-If you see **Local API offline**, check that Docker Desktop is running and that Terminal 1 still shows SAM listening on port 3001. Do not run `sam deploy`; that is not part of this local setup.
+## Deploy to AWS (optional)
 
-## Local backend tests
-
-With Python 3 installed:
-
-```powershell
-python -m unittest discover -s backend\tests
+```bash
+cd backend
+sam validate --lint
+sam build
+sam deploy --guided     # defaults in samconfig.toml: StageName=prod PersistState=true DemoTools=false
 ```
 
-Run the client-side schedule tests with Node.js:
+Copy the `ApiUrl` output into `VITE_API_BASE` (e.g. `VITE_API_BASE=https://abc123.execute-api.ap-south-1.amazonaws.com/prod npm run build`) and host `dist/` anywhere static. Demo tools remain enabled by the SAM template for local demonstrations, but are disabled by the deployment profile.
 
-```powershell
-node --test src\schedule.test.js
+Template parameters: `ReheatingGapMinutes`, `StageName`, `PersistState`, `DemoTools`.
+
+## Tests
+
+```bash
+npm test                                           # JS schedule tests + backend tests
+python -m unittest discover -s backend/tests -t .  # backend only (29 tests)
+node --test src/schedule.test.js                   # schedule only
 ```
 
-## Team workflow
+## Project map
 
-- UI: work on `src\App.jsx` and `src\styles.css`.
-- Backend: work on `backend\src\app.py` and `backend\template.yaml`.
-- QA/demo: run the checklist below, maintain sample data, README, writeup, and demo.
-
-Create a feature branch for each change and merge it into `main` after review. Never add AWS keys, passwords, real student data, or `.env` secrets to Git.
+| Path | Purpose |
+| --- | --- |
+| `src/App.jsx` | State, actions, routing between views |
+| `src/engine.js` | Booking rules (offline fallback), API client, derived data, .ics export |
+| `src/components/` | `Sidebar`, `BookView`, `Views` (reservations / insights / demo lab), `Dialogs` |
+| `src/styles.css` | Design tokens (dark + light) and all component styles |
+| `backend/src/app.py` | Lambda handler |
+| `backend/template.yaml`, `backend/samconfig.toml` | SAM template and defaults |
+| `backend/local_server.py` | Docker-free stand-in for `sam local start-api` |
 
 ## Demo checklist
 
-1. Select a geyser, filter available sessions, and reserve one.
-2. Show the generated check-in code.
-3. Open **My reservations** and show the saved reservation.
-4. Cancel a future reservation and show that the slot becomes available again.
-5. Explain that check-in becomes available at the reserved session time; then demonstrate check-in with a session whose time has arrived.
-6. Try to reserve the same slot again and show that the API rejects it.
-7. Demonstrate the two-booking daily cap and waitlist promotion after the three-minute check-in grace, including the waitlisted resident's two-minute offer.
-8. Explain the 20-minute session duration and two-minute cooldown.
-9. Show SAM running the Lambda locally and say clearly that this build is not deployed.
+1. Open **Demo lab** → *Reset*, then *Simulate a busy evening*.
+2. On **Book a session** show the live ring and timeline, then reserve the Smart pick; show the PIN and the sidebar quota.
+3. Try a third booking (blocked by the daily limit) and join a waitlist.
+4. Open **My reservations**, add to calendar, and check in with the PIN when the session starts.
+5. Open **Insights**, then show SAM running the Lambda, `/api/health`, and `sam deploy`.
 
-For the event submission, list the coding assistants used, credit outside code/assets, publish the repository, and provide a YouTube demo under three minutes. Confirm the final deadline and submission form on the event page.
-
-After changing backend configuration, rebuild and restart the local SAM API so it uses the updated settings.
+For the event submission: list the coding assistants used, credit outside code/assets, publish the repo, and add a YouTube demo under three minutes. Never commit AWS keys or real student data.

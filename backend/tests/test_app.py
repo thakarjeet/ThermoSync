@@ -499,3 +499,107 @@ class BookingRulesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlatformFeatureTests(unittest.TestCase):
+    """Health check, demo tools, CORS and optional DynamoDB persistence."""
+
+    def setUp(self):
+        import json
+        import os
+
+        self.json = json
+        self.env = dict(os.environ)
+        app._SERVER_SLOTS = None
+        app._TABLE = None
+        now = app._now().replace(second=0, microsecond=0)
+        self.slots = []
+        for index in range(6):
+            start = now + timedelta(minutes=10 + index * 22)
+            self.slots.append(
+                {
+                    "id": f"wing-a-{index}",
+                    "geyserId": "wing-a",
+                    "startAt": start.isoformat(),
+                    "endAt": (start + timedelta(minutes=20)).isoformat(),
+                    "status": "available",
+                }
+            )
+
+    def tearDown(self):
+        import os
+
+        os.environ.clear()
+        os.environ.update(self.env)
+        app._SERVER_SLOTS = None
+        app._TABLE = None
+
+    def call(self, action, **extra):
+        body = {"slots": self.slots, "studentId": "me", **extra}
+        event = {"path": f"/api/{action}", "httpMethod": "POST", "body": self.json.dumps(body)}
+        response = app.handler(event, None)
+        return response["statusCode"], self.json.loads(response["body"]), response
+
+    def test_health_works_without_a_body_and_reports_rules(self):
+        response = app.handler({"path": "/api/health", "httpMethod": "GET"}, None)
+        payload = self.json.loads(response["body"])
+        self.assertEqual(response["statusCode"], 200)
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["persistence"], "memory")
+        self.assertEqual(payload["rules"]["maxBookingsPerDay"], 2)
+
+    def test_responses_carry_cors_headers_and_options_succeeds(self):
+        response = app.handler({"path": "/api/book", "httpMethod": "OPTIONS"}, None)
+        self.assertEqual(response["statusCode"], 200)
+        self.assertEqual(response["headers"]["Access-Control-Allow-Origin"], "*")
+
+    def test_seed_books_other_residents_without_leaking_their_codes(self):
+        status, payload, _ = self.call("seed")
+        self.assertEqual(status, 200)
+        booked = [slot for slot in payload["slots"] if slot["status"] == "booked"]
+        self.assertGreater(len(booked), 0)
+        self.assertTrue(all(slot["bookingCode"] is None for slot in booked))
+
+    def test_reset_restores_every_slot(self):
+        self.call("seed")
+        status, payload, _ = self.call("reset")
+        self.assertEqual(status, 200)
+        self.assertTrue(all(slot["status"] == "available" for slot in payload["slots"]))
+
+    def test_demo_tools_can_be_disabled(self):
+        import os
+
+        os.environ["THERMOSYNC_DEMO_TOOLS"] = "false"
+        status, payload, _ = self.call("seed")
+        self.assertEqual(status, 403)
+        self.assertIn("disabled", payload["message"])
+
+    def test_state_round_trips_through_dynamodb_when_configured(self):
+        import os
+
+        store = {}
+
+        class FakeTable:
+            def get_item(self, Key, ConsistentRead):
+                return {"Item": store["state"]} if "state" in store else {}
+
+            def put_item(self, Item, ConditionExpression, ExpressionAttributeValues):
+                current = store.get("state")
+                if current and int(current["rev"]) != ExpressionAttributeValues[":r"]:
+                    raise RuntimeError("ConditionalCheckFailedException")
+                store["state"] = Item
+
+        os.environ["THERMOSYNC_TABLE"] = "fake"
+        app._TABLE = FakeTable()
+        status, _, _ = self.call("book", slotId="wing-a-3")
+        self.assertEqual(status, 200)
+        self.assertEqual(store["state"]["rev"], 1)
+
+        # A cold Lambda instance must see the reservation made by another instance.
+        app._SERVER_SLOTS = None
+        status, payload, _ = self.call("book", slotId="wing-a-3", studentId="other")
+        self.assertEqual(status, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()

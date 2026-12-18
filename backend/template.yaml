@@ -1,11 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: ThermoSync local-first hostel hot-water slot booking API
-
-Globals:
-  Function:
-    Timeout: 10
-    MemorySize: 128
+Description: ThermoSync - hostel hot-water slot booking API (local-first, deploy-ready)
 
 Parameters:
   ReheatingGapMinutes:
@@ -13,23 +8,75 @@ Parameters:
     Default: 2
     MinValue: 0
     Description: Required cooldown interval between sessions for each geyser.
+  StageName:
+    Type: String
+    Default: local
+    Description: API stage. Use "prod" when deploying.
+  PersistState:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Create a DynamoDB table so state is shared across Lambda instances (needed once deployed).
+  DemoTools:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Enable the /seed and /reset demo endpoints. Set to false for a real deployment.
+
+Conditions:
+  UsePersistence: !Equals [!Ref PersistState, "true"]
+
+Globals:
+  Function:
+    Timeout: 10
+    MemorySize: 256
 
 Resources:
+  StateTable:
+    Type: AWS::DynamoDB::Table
+    Condition: UsePersistence
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+
   ThermoSyncApi:
     Type: AWS::Serverless::Api
     Properties:
-      StageName: local
+      StageName: !Ref StageName
       EndpointConfiguration: REGIONAL
+      Cors:
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: "'*'"
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingBurstLimit: 50
+          ThrottlingRateLimit: 25
 
   BookingFunction:
     Type: AWS::Serverless::Function
     Properties:
+      Description: Booking, waitlist, check-in and expiry rules for ThermoSync.
       CodeUri: src/
       Handler: app.handler
       Runtime: python3.12
       Environment:
         Variables:
           THERMOSYNC_REHEATING_GAP_MINUTES: !Ref ReheatingGapMinutes
+          THERMOSYNC_DEMO_TOOLS: !Ref DemoTools
+          THERMOSYNC_TABLE: !If [UsePersistence, !Ref StateTable, ""]
+      Policies:
+        - !If
+          - UsePersistence
+          - DynamoDBCrudPolicy:
+              TableName: !Ref StateTable
+          - !Ref AWS::NoValue
       Events:
         Api:
           Type: Api
@@ -37,3 +84,12 @@ Resources:
             RestApiId: !Ref ThermoSyncApi
             Path: /api/{proxy+}
             Method: ANY
+
+Outputs:
+  ApiUrl:
+    Description: Base URL for the ThermoSync API (set VITE_API_BASE to this value + no trailing slash).
+    Value: !Sub "https://${ThermoSyncApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
+  PersistenceTable:
+    Condition: UsePersistence
+    Description: DynamoDB table holding the shared schedule.
+    Value: !Ref StateTable

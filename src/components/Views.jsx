@@ -1,0 +1,200 @@
+import { CalendarPlus, Hourglass, Sparkles, Ticket, Trash2, Users } from "lucide-react";
+import {
+  CHECK_IN_GRACE_MINUTES, MAX_BOOKINGS_PER_DAY, WAITLIST_CHECK_IN_MINUTES, REHEAT_COOLDOWN_MINUTES_VALUE,
+  demandByHour, formatCountdown, formatTime, geyserStats, isOwned, quietestSlot, relativeTime, waitlistPosition
+} from "../engine.js";
+import { Pin } from "./BookView.jsx";
+
+function Empty({ Icon, title, text, action }) {
+  return (
+    <div className="empty">
+      <div className="ico"><Icon size={24} /></div>
+      <h3>{title}</h3>
+      <p className="sub" style={{ maxWidth: 380 }}>{text}</p>
+      {action}
+    </div>
+  );
+}
+
+export function Reservations({ slots, ownedBookings, residentId, now, geysers, busy, onCancel, onCheckIn, onCalendar, onCopy, onBook }) {
+  const gname = (id) => geysers.find((g) => g.id === id);
+  const sorted = [...slots].sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
+  const active = sorted.filter((s) => isOwned(s, ownedBookings) && new Date(s.endAt) > now);
+  const waiting = sorted.filter((s) => waitlistPosition(s, residentId) >= 0 && s.status === "booked" && new Date(s.endAt) > now);
+  const past = sorted.filter((s) => ownedBookings[s.id] && ownedBookings[s.id] === s.bookingCode && ["completed", "missed"].includes(s.status));
+
+  if (!active.length && !waiting.length && !past.length) {
+    return <Empty Icon={Ticket} title="No reservations yet" text="Reserve a session and it appears here with its check-in PIN, a live countdown and a calendar reminder."
+      action={<button className="btn primary" onClick={onBook}>Find a session</button>} />;
+  }
+  return (
+    <>
+      {active.length > 0 && (
+        <section>
+          <div className="card-head"><div><p className="eyebrow">Active</p><h2 className="h2">Upcoming and in progress</h2></div></div>
+          <div className="res-grid">
+            {active.map((s) => {
+              const g = gname(s.geyserId);
+              const start = new Date(s.startAt).getTime();
+              const started = start <= now;
+              const deadline = new Date(s.checkInDeadline).getTime();
+              const canCheckIn = s.status === "booked" && started && now <= deadline;
+              return (
+                <article key={s.id} className="card res-card">
+                  <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                    <span className="chip mine">{g?.name}</span>
+                    <span className={`chip ${s.status === "checked_in" ? "free" : "ember"}`}>{s.status === "checked_in" ? "Checked in" : started ? "Check in now" : "Reserved"}</span>
+                  </div>
+                  <div><div className="big">{formatTime(s.startAt)}</div><p className="sub">to {formatTime(s.endAt)} · {g?.location}</p></div>
+                  <p className="sub" style={{ margin: 0 }}><Hourglass size={13} className="inl" />
+                    {s.status === "checked_in" ? `Session ends in ${formatCountdown(new Date(s.endAt) - now)}`
+                      : !started ? `Starts in ${relativeTime(start - now)}`
+                      : now <= deadline ? `Check-in closes in ${formatCountdown(deadline - now)}` : "Check-in window closed"}</p>
+                  {s.status === "booked" && <div><Pin code={s.bookingCode} onCopy={onCopy} /></div>}
+                  <div className="row">
+                    {s.status === "booked" && <button className="btn primary sm" disabled={!canCheckIn || busy === s.id} onClick={() => onCheckIn(s)}>{canCheckIn ? "Check in now" : `Opens ${formatTime(s.startAt)}`}</button>}
+                    <button className="btn sm" onClick={() => onCalendar(s, g)}><CalendarPlus size={15} /> Calendar</button>
+                    {s.status === "booked" && !started && <button className="btn danger sm" disabled={busy === s.id} onClick={() => onCancel(s)}>Cancel</button>}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+      {waiting.length > 0 && (
+        <section>
+          <div className="card-head"><div><p className="eyebrow">Waitlist</p><h2 className="h2">You're in the queue</h2></div></div>
+          <div className="res-grid">
+            {waiting.map((s) => (
+              <article key={s.id} className="card res-card">
+                <div className="row" style={{ justifyContent: "space-between" }}><span className="chip mine">{gname(s.geyserId)?.name}</span><span className="chip ember">Position #{waitlistPosition(s, residentId) + 1}</span></div>
+                <div className="big">{formatTime(s.startAt)}</div>
+                <p className="sub" style={{ margin: 0 }}>If the holder misses the {CHECK_IN_GRACE_MINUTES}-minute check-in you get a {WAITLIST_CHECK_IN_MINUTES}-minute offer automatically.</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+      {past.length > 0 && (
+        <section>
+          <div className="card-head"><div><p className="eyebrow">Earlier today</p><h2 className="h2">History</h2></div></div>
+          <div className="res-grid">
+            {past.map((s) => (
+              <article key={s.id} className="card res-card" style={{ opacity: .75 }}>
+                <div className="row" style={{ justifyContent: "space-between" }}><span className="chip">{gname(s.geyserId)?.name}</span><span className={`chip ${s.status === "missed" ? "danger" : "free"}`}>{s.status === "missed" ? "Missed" : "Completed"}</span></div>
+                <div className="big">{formatTime(s.startAt)}</div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+export function Insights({ slots, geysers, selected, now, health }) {
+  const g = geysers.find((x) => x.id === selected);
+  const stats = geyserStats(slots, selected, now);
+  const hours = demandByHour(slots, selected);
+  const smart = quietestSlot(slots, selected, now, 24 * 3600000);
+  const nowHour = new Date(now).getHours();
+  const rules = health?.rules;
+  return (
+    <>
+      <div className="stats">
+        {[
+          ["Open sessions", stats.open, "still bookable today"],
+          ["Utilisation", `${stats.utilisation}%`, "of today's sessions reserved"],
+          ["Waitlisted", stats.waiting, "residents queueing"],
+          ["No-show rate", `${stats.noShowRate}%`, "of started reservations"]
+        ].map(([label, value, note]) => (
+          <div className="card stat" key={label}><small>{label}</small><b>{value}</b><span>{note}</span></div>
+        ))}
+      </div>
+      <section className="card">
+        <div className="card-head">
+          <div><p className="eyebrow">Demand by hour · {g.name}</p><h2 className="h2">When the queue builds up</h2>
+            <p className="sub">Share of each hour's sessions that are already reserved. Shorter bars are easier to book.</p></div>
+          {smart && <span className="chip mine"><Sparkles size={11} /> Quietest: {formatTime(smart.slot.startAt)}</span>}
+        </div>
+        <div className="bars" role="img" aria-label="Reserved share of sessions for each hour of the day">
+          {hours.map((h) => (
+            <div key={h.hour} className={`bar-col ${h.total === 0 ? "quiet" : ""} ${h.hour === nowHour ? "now" : ""}`}
+              title={h.total ? `${h.hour}:00 — ${h.taken} of ${h.total} sessions reserved` : `${h.hour}:00 — quiet hours`}>
+              <div className="well"><div className="fill" style={{ height: `${h.total ? (h.taken / h.total) * 100 : 0}%` }} /></div>
+              <small className={h.hour % 3 === 0 ? "show" : ""}>{h.hour}</small>
+            </div>
+          ))}
+        </div>
+      </section>
+      <div className="two">
+        <section className="card">
+          <div className="card-head"><div><p className="eyebrow">Compare</p><h2 className="h2">Geyser utilisation</h2></div></div>
+          <div style={{ display: "grid", gap: 16 }}>
+            {geysers.map((x) => {
+              const st = geyserStats(slots, x.id, now);
+              return (
+                <div key={x.id} style={{ display: "grid", gap: 6 }}>
+                  <div className="quota-row"><span>{x.name}</span><b style={{ fontSize: 15 }}>{st.utilisation}%</b></div>
+                  <div className="meter"><i style={{ width: `${st.utilisation}%` }} /></div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+        <section className="card">
+          <div className="card-head"><div><p className="eyebrow">Live from the API</p><h2 className="h2">Rules in force</h2></div></div>
+          <dl className="kv">
+            <dt>Reheat gap</dt><dd>{rules?.reheatGapMinutes ?? REHEAT_COOLDOWN_MINUTES_VALUE} min</dd>
+            <dt>Check-in grace</dt><dd>{rules?.checkInGraceMinutes ?? CHECK_IN_GRACE_MINUTES} min</dd>
+            <dt>Waitlist offer</dt><dd>{rules?.waitlistOfferMinutes ?? WAITLIST_CHECK_IN_MINUTES} min</dd>
+            <dt>Daily limit</dt><dd>{rules?.maxBookingsPerDay ?? MAX_BOOKINGS_PER_DAY} sessions</dd>
+          </dl>
+        </section>
+      </div>
+    </>
+  );
+}
+
+export function DemoLab({ health, online, busy, onSeed, onReset }) {
+  const disabled = busy || (online && health?.demoTools === false);
+  return (
+    <>
+      <div className="two">
+        <section className="card">
+          <p className="eyebrow">Hackathon toolkit</p>
+          <h2 className="h2">Stage a busy hostel in one click</h2>
+          <p className="sub">Seeds reservations and waitlist entries from other residents through the Lambda API, so every flow — reserve, waitlist, check-in, cancel — has something to show. Their PINs stay private.</p>
+          <div className="lab-actions">
+            <button className="btn primary" disabled={disabled} onClick={onSeed}><Users size={16} /> Simulate a busy evening</button>
+            <button className="btn danger" disabled={disabled} onClick={onReset}><Trash2 size={16} /> Reset demo data</button>
+          </div>
+          {online && health?.demoTools === false && <p className="sub" style={{ color: "var(--warn)" }}>Demo tools are switched off on this deployment (DemoTools=false).</p>}
+        </section>
+        <section className="card">
+          <p className="eyebrow">Backend</p>
+          <h2 className="h2">{online ? "AWS SAM Lambda API" : "Browser demo mode"}</h2>
+          <dl className="kv" style={{ marginTop: 14 }}>
+            <dt>Status</dt><dd>{online === null ? "connecting" : online ? "connected" : "offline (local fallback)"}</dd>
+            <dt>Service</dt><dd>{health?.service ?? "—"}</dd>
+            <dt>Version</dt><dd>{health?.version ?? "—"}</dd>
+            <dt>State store</dt><dd>{health?.persistence ?? "browser"}</dd>
+            <dt>Demo tools</dt><dd>{health ? String(health.demoTools) : "local"}</dd>
+          </dl>
+        </section>
+      </div>
+      <section className="card">
+        <p className="eyebrow">3-minute demo script</p>
+        <h2 className="h2" style={{ marginBottom: 14 }}>Show every feature in order</h2>
+        <ol className="steps">
+          <li><span><b>Problem.</b> One hot-water geyser, forty residents, a freezing queue. Show the live status ring and the day-at-a-glance timeline.</span></li>
+          <li><span><b>Smart pick.</b> Hit “Simulate a busy evening”, then reserve the quietest slot — note the PIN and daily quota in the sidebar.</span></li>
+          <li><span><b>Fairness.</b> Try a third booking (blocked), then join the waitlist on a reserved session.</span></li>
+          <li><span><b>Check-in.</b> Open My reservations, enter the PIN when the session starts, add it to your calendar.</span></li>
+          <li><span><b>AWS.</b> Show SAM running the Lambda locally, the <b>/api/health</b> response, and the one-command <b>sam deploy</b> with DynamoDB.</span></li>
+        </ol>
+      </section>
+    </>
+  );
+}

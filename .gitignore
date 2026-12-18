@@ -139,3 +139,10 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+
+# AWS SAM build output
+.aws-sam/
+backend/.aws-sam/
+__pycache__/
+*.pyc
+dist/
