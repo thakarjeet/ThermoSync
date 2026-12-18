@@ -409,6 +409,8 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [notice, setNotice] = useState(null);
   const [busySlot, setBusySlot] = useState(null);
+  const [checkInSlotId, setCheckInSlotId] = useState(null);
+  const [checkInPin, setCheckInPin] = useState("");
   const [backendOnline, setBackendOnline] = useState(null);
   const [clock, setClock] = useState(Date.now());
   const [lastUpdated, setLastUpdated] = useState(null);
@@ -510,23 +512,23 @@ export default function App() {
     return upcomingWindow;
   }, [clock, ownedBookings, residentId, slotFilter, upcomingWindow]);
 
-  async function handleAction(action, slot) {
+  async function handleAction(action, slot, submittedBookingCode = slot.bookingCode) {
     setBusySlot(slot.id);
     setNotice(null);
     try {
       let result;
       if (backendOnline === false) {
-        result = applyLocalAction(action, slots, slot.id, slot.bookingCode, residentId);
+        result = applyLocalAction(action, slots, slot.id, submittedBookingCode, residentId);
       } else {
         try {
-          result = await postAction(action, slots, slot.id, slot.bookingCode, residentId);
+          result = await postAction(action, slots, slot.id, submittedBookingCode, residentId);
           setBackendOnline(true);
         } catch (apiError) {
           if (apiError.status && apiError.status < 500) {
             throw apiError;
           }
           setBackendOnline(false);
-          result = applyLocalAction(action, slots, slot.id, slot.bookingCode, residentId);
+          result = applyLocalAction(action, slots, slot.id, submittedBookingCode, residentId);
         }
       }
       saveSlots(result.slots);
@@ -557,13 +559,31 @@ export default function App() {
         setSlotFilter("all");
       }
       setNotice({ kind: "success", text: result.message });
+      return true;
     } catch (error) {
       if (error.status === 409) {
         await refreshExpiry();
       }
       setNotice({ kind: "error", text: error.message });
+      return false;
     } finally {
       setBusySlot(null);
+    }
+  }
+
+  async function submitCheckIn(event) {
+    event.preventDefault();
+    const slot = slots.find((item) => item.id === checkInSlotId);
+    if (!slot) {
+      setNotice({ kind: "error", text: "We couldn't find that reservation. Refresh and try again." });
+      setCheckInSlotId(null);
+      setCheckInPin("");
+      return;
+    }
+    const checkedIn = await handleAction("check-in", slot, checkInPin.trim().toUpperCase());
+    if (checkedIn) {
+      setCheckInSlotId(null);
+      setCheckInPin("");
     }
   }
 
@@ -922,6 +942,71 @@ export default function App() {
             )}
           </AnimatePresence>
 
+          {checkInSlotId && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-deep-navy/80 p-4 backdrop-blur-sm">
+              <form
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="check-in-dialog-title"
+                onSubmit={submitCheckIn}
+                className="glass w-full max-w-sm rounded-2xl border border-white/15 p-6 shadow-2xl"
+              >
+                <h3 id="check-in-dialog-title" className="font-display text-lg font-bold">
+                  Confirm your check-in
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-frost/60">
+                  Enter the 6-character PIN provided with your reservation to check in.
+                </p>
+                <label htmlFor="check-in-pin" className="mt-5 block text-xs font-semibold text-frost/80">
+                  Check-in PIN
+                </label>
+                <input
+                  id="check-in-pin"
+                  name="checkInPin"
+                  type="text"
+                  autoComplete="one-time-code"
+                  autoCapitalize="characters"
+                  spellCheck="false"
+                  maxLength={6}
+                  required
+                  autoFocus
+                  value={checkInPin}
+                  onChange={(event) => {
+                    setCheckInPin(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6));
+                    if (notice?.kind === "error") setNotice(null);
+                  }}
+                  placeholder="ABC123"
+                  className="mt-2 w-full rounded-xl border border-white/15 bg-deep-navy/70 px-4 py-3 text-center font-mono text-lg font-bold tracking-[0.3em] text-ice-blue outline-none transition focus:border-ice-blue"
+                />
+                {notice?.kind === "error" && (
+                  <p role="alert" className="mt-3 text-xs text-red-200">
+                    {notice.text}
+                  </p>
+                )}
+                <div className="mt-5 flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCheckInSlotId(null);
+                      setCheckInPin("");
+                    }}
+                    disabled={busySlot === checkInSlotId}
+                    className="btn-secondary text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={checkInPin.trim().length !== 6 || busySlot === checkInSlotId}
+                    className="btn-primary text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {busySlot === checkInSlotId ? "Verifying..." : "Verify PIN"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
           {/* Slot List */}
           <div className="space-y-3">
             {filteredSlots.map((slot) => {
@@ -1035,7 +1120,10 @@ export default function App() {
                     ) : isMine && slot.status === "booked" ? (
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => handleAction("check-in", slot)}
+                          onClick={() => {
+                            setCheckInSlotId(slot.id);
+                            setCheckInPin("");
+                          }}
                           disabled={!canCheckIn || busySlot === slot.id}
                           className="btn-primary text-xs py-2.5 px-4 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
