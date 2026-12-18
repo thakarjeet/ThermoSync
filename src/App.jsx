@@ -839,11 +839,11 @@ export default function App() {
               ))}
             </div>
 
-            {upcomingSlots.length > UPCOMING_WINDOW_SIZE && (
-              <p className="text-[11px] text-frost/50 mt-4">
-                Showing the next {UPCOMING_WINDOW_SIZE} of {upcomingSlots.length} upcoming sessions. The 11th enters when the first session ends.
-              </p>
-            )}
+            <p className="text-[11px] text-frost/50 mt-4">
+              {upcomingSlots.length > 0
+                ? `Showing the next ${Math.min(UPCOMING_WINDOW_SIZE, upcomingSlots.length)} of ${upcomingSlots.length} upcoming sessions for ${currentGeyser?.location}. A new session appears when one ends.`
+                : `No upcoming sessions remain today for ${currentGeyser?.location}.`}
+            </p>
           </div>
 
           {quietHours && (
@@ -920,9 +920,9 @@ export default function App() {
                   }`}
                 >
                   <div className="flex items-center gap-4">
-                    <div className="w-12 h-12 rounded-xl bg-white/5 border border-white/10 flex flex-col items-center justify-center font-mono">
-                      <span className="text-xs font-bold text-ice-blue">{formatTime(slot.startAt)}</span>
-                      <span className="text-[9px] text-frost/50">{formatTime(slot.endAt)}</span>
+                    <div className="w-24 min-h-14 shrink-0 rounded-xl bg-white/5 border border-white/10 flex flex-col items-center justify-center gap-1 px-2 py-2 font-mono">
+                      <span className="whitespace-nowrap text-xs leading-none font-bold text-ice-blue">{formatTime(slot.startAt)}</span>
+                      <span className="whitespace-nowrap text-[10px] leading-none text-frost/50">{formatTime(slot.endAt)}</span>
                     </div>
 
                     <div>
