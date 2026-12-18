@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Calendar,
   Sparkles,
+  ChevronLeft,
   ChevronRight,
   ShieldCheck,
   Droplets,
@@ -405,6 +406,7 @@ export default function App() {
   const [ownedBookings, setOwnedBookings] = useState(loadOwnedBookings);
   const [selectedGeyser, setSelectedGeyser] = useState(GEYSERS[0].id);
   const [slotFilter, setSlotFilter] = useState("all");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [notice, setNotice] = useState(null);
   const [busySlot, setBusySlot] = useState(null);
   const [backendOnline, setBackendOnline] = useState(null);
@@ -567,6 +569,11 @@ export default function App() {
 
   const currentGeyser = GEYSERS.find((geyser) => geyser.id === selectedGeyser);
   const quietHours = new Date(clock).getHours() >= 1 && new Date(clock).getHours() < 5;
+  const sessionFilters = [
+    { id: "all", label: "Next sessions", count: upcomingWindow.length, Icon: Calendar },
+    { id: "available", label: "Available", count: summary.available, Icon: CheckCircle2 },
+    { id: "mine", label: "My reservations", count: summary.mine, Icon: ShieldCheck }
+  ];
 
   return (
     <div className="min-h-screen text-frost relative overflow-x-hidden selection:bg-ice-blue selection:text-deep-navy">
@@ -794,57 +801,94 @@ export default function App() {
             })}
           </div>
 
-          {/* Slots Header & Summary */}
-          <div className="glass rounded-2xl p-6 mb-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-              <div>
-                <h3 className="text-lg font-display font-bold">Available sessions</h3>
-                <p className="text-xs text-frost/60 mt-0.5">
-                  <span className="text-ice-blue font-semibold">{summary.available} open</span> · {summary.booked} reserved · {summary.mine} mine
-                </p>
-                <p className="text-[11px] text-frost/50 mt-1">
-                  {userBookingsToday}/{MAX_BOOKINGS_PER_DAY} daily bookings used
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 text-xs text-frost/60 bg-white/5 px-3.5 py-1.5 rounded-full border border-white/10 w-fit">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>{lastUpdated ? `Updated ${formatTime(lastUpdated)}` : "Syncing schedule..."}</span>
-              </div>
-            </div>
-
-            {/* Filter Tabs */}
-            <div className="flex flex-wrap gap-2">
-              {[
-                { id: "all", label: "Next sessions", count: upcomingWindow.length },
-                { id: "available", label: "Available", count: summary.available },
-                { id: "mine", label: "My reservations", count: summary.mine }
-              ].map((filter) => (
-                <button
-                  key={filter.id}
-                  onClick={() => setSlotFilter(filter.id)}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all duration-200 flex items-center gap-2.5 border ${
-                    slotFilter === filter.id
-                      ? "bg-ice-blue text-deep-navy border-ice-blue shadow-lg shadow-ice-blue/20"
-                      : "bg-white/5 border-white/10 text-frost/70 hover:bg-white/10 hover:text-frost"
-                  }`}
-                >
-                  <span>{filter.label}</span>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                    slotFilter === filter.id ? "bg-deep-navy/20 text-deep-navy" : "bg-white/10 text-frost/90"
-                  }`}>
-                    {filter.count}
+          <div className={`grid grid-cols-1 items-start gap-4 lg:gap-5 ${
+            sidebarCollapsed
+              ? "lg:grid-cols-[4.5rem_minmax(0,1fr)]"
+              : "lg:grid-cols-[15rem_minmax(0,1fr)]"
+          }`}>
+            <aside className="glass h-fit rounded-2xl p-3 transition-all duration-300">
+              <div className={`flex items-center ${sidebarCollapsed ? "justify-center" : "justify-between px-1"}`}>
+                {!sidebarCollapsed && (
+                  <span className="text-xs font-semibold uppercase tracking-wider text-frost/50">
+                    Sessions
                   </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+                  aria-label={sidebarCollapsed ? "Expand session sidebar" : "Collapse session sidebar"}
+                  title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-frost/60 transition-colors hover:bg-white/10 hover:text-frost"
+                >
+                  {sidebarCollapsed
+                    ? <ChevronRight className="h-4 w-4" />
+                    : <ChevronLeft className="h-4 w-4" />}
                 </button>
-              ))}
-            </div>
+              </div>
 
-            <p className="text-[11px] text-frost/50 mt-4">
-              {upcomingSlots.length > 0
-                ? `Showing the next ${Math.min(UPCOMING_WINDOW_SIZE, upcomingSlots.length)} of ${upcomingSlots.length} upcoming sessions for ${currentGeyser?.location}. A new session appears when one ends.`
-                : `No upcoming sessions remain today for ${currentGeyser?.location}.`}
-            </p>
-          </div>
+              <nav aria-label="Session filters" className="mt-3 flex flex-wrap gap-2 lg:flex-col">
+                {sessionFilters.map(({ id, label, count, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setSlotFilter(id)}
+                    aria-label={label}
+                    aria-current={slotFilter === id ? "page" : undefined}
+                    title={sidebarCollapsed ? label : undefined}
+                    className={`flex min-h-11 items-center gap-3 rounded-xl border text-left text-xs font-semibold transition-all ${
+                      sidebarCollapsed
+                        ? "w-11 justify-center px-2"
+                        : "w-full justify-between px-3"
+                    } ${
+                      slotFilter === id
+                        ? "border-ice-blue bg-ice-blue text-deep-navy shadow-lg shadow-ice-blue/15"
+                        : "border-white/10 bg-white/5 text-frost/70 hover:bg-white/10 hover:text-frost"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-3">
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {!sidebarCollapsed && <span className="truncate">{label}</span>}
+                    </span>
+                    {!sidebarCollapsed && (
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        slotFilter === id
+                          ? "bg-deep-navy/15 text-deep-navy"
+                          : "bg-white/10 text-frost/90"
+                      }`}>
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </nav>
+            </aside>
+
+            <div className="min-w-0">
+              {/* Slots Header & Summary */}
+              <div className="glass mb-6 rounded-2xl p-6">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-lg font-display font-bold">Available sessions</h3>
+                    <p className="text-xs text-frost/60 mt-0.5">
+                      <span className="text-ice-blue font-semibold">{summary.available} open</span> · {summary.booked} reserved · {summary.mine} mine
+                    </p>
+                    <p className="text-[11px] text-frost/50 mt-1">
+                      {userBookingsToday}/{MAX_BOOKINGS_PER_DAY} daily bookings used
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs text-frost/60 bg-white/5 px-3.5 py-1.5 rounded-full border border-white/10 w-fit">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>{lastUpdated ? `Updated ${formatTime(lastUpdated)}` : "Syncing schedule..."}</span>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-frost/50 mt-4">
+                  {upcomingSlots.length > 0
+                    ? `Showing the next ${Math.min(UPCOMING_WINDOW_SIZE, upcomingSlots.length)} of ${upcomingSlots.length} upcoming sessions for ${currentGeyser?.location}. A new session appears when one ends.`
+                    : `No upcoming sessions remain today for ${currentGeyser?.location}.`}
+                </p>
+              </div>
 
           {quietHours && (
             <div
@@ -891,15 +935,24 @@ export default function App() {
               const isMine =
                 ownedBookings[slot.id] === slot.bookingCode &&
                 (slot.status === "booked" || slot.status === "checked_in");
-              let statusLabel = "Unavailable";
-              if (isAvailable) statusLabel = "Available";
+              const isInProgress =
+                isStarted &&
+                (slot.status === "available" ||
+                  slot.status === "booked" ||
+                  slot.status === "checked_in");
+              const isMissed = slot.status === "missed";
+              const isPassiveSession =
+                isMissed ||
+                slot.status === "completed" ||
+                (isInProgress && !(slot.status === "booked" && isMine));
+              let statusLabel = "Session closed";
+              if (isInProgress) statusLabel = slot.status === "checked_in" ? "In use" : "Session in progress";
+              else if (isMissed) statusLabel = "Session missed";
+              else if (slot.status === "completed") statusLabel = "Session ended";
+              else if (isAvailable) statusLabel = "Available";
               else if (isWaitlisted) statusLabel = `Waitlist #${waitlistIndex + 1}`;
               else if (isMine) statusLabel = slot.status === "checked_in" ? "In Use" : "Your Slot";
               else if (slot.status === "booked") statusLabel = "Reserved";
-              else if (slot.status === "checked_in") statusLabel = "In Use";
-              else if (slot.status === "missed") statusLabel = "Missed";
-              else if (slot.status === "completed") statusLabel = "Session ended";
-              else if (isStarted) statusLabel = "Session in progress";
               const deadline = slot.checkInDeadline ? new Date(slot.checkInDeadline) : null;
               const checkInExpired = Boolean(deadline && clock > deadline.getTime());
               const canCheckIn =
@@ -915,37 +968,45 @@ export default function App() {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.3 }}
-                  className={`glass p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 border transition-all duration-300 ${
-                    isMine ? "border-ice-blue/40 bg-gradient-to-r from-ice-blue/10 via-transparent to-transparent" : "border-white/10 hover:border-white/20"
+                  className={`glass rounded-2xl border p-5 transition-all duration-300 ${
+                    isPassiveSession
+                      ? "flex flex-col items-center justify-center gap-3 text-center border-white/10"
+                      : "flex flex-col justify-between gap-4 border-white/10 hover:border-white/20 sm:flex-row sm:items-center"
+                  } ${
+                    !isPassiveSession && isMine
+                      ? "border-ice-blue/40 bg-gradient-to-r from-ice-blue/10 via-transparent to-transparent"
+                      : ""
                   }`}
                 >
-                  <div className="flex items-center gap-4">
+                  <div className={`flex items-center gap-4 ${isPassiveSession ? "flex-col justify-center" : ""}`}>
                     <div className="w-24 min-h-14 shrink-0 rounded-xl bg-white/5 border border-white/10 flex flex-col items-center justify-center gap-1 px-2 py-2 font-mono">
                       <span className="whitespace-nowrap text-xs leading-none font-bold text-ice-blue">{formatTime(slot.startAt)}</span>
                       <span className="whitespace-nowrap text-[10px] leading-none text-frost/50">{formatTime(slot.endAt)}</span>
                     </div>
 
-                    <div>
-                      <div className="flex items-center gap-2 mb-1">
+                    <div className={isPassiveSession ? "grid justify-items-center text-center" : ""}>
+                      <div className={`mb-1 flex items-center gap-2 ${isPassiveSession ? "justify-center" : ""}`}>
                         <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
                           isAvailable
                             ? "bg-emerald-500/10 text-emerald-300 border border-emerald-500/20"
+                            : isPassiveSession
+                              ? "bg-white/5 text-frost/70 border border-white/10"
                             : isMine
                               ? "bg-ice-blue/15 text-ice-blue border border-ice-blue/30"
                               : "bg-white/5 text-frost/50 border border-white/10"
                         }`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${isAvailable ? "bg-emerald-400" : isMine ? "bg-ice-blue" : "bg-frost/40"}`} />
+                          <span className={`w-1.5 h-1.5 rounded-full ${isAvailable ? "bg-emerald-400" : isPassiveSession ? "bg-frost/50" : isMine ? "bg-ice-blue" : "bg-frost/40"}`} />
                           {statusLabel}
                         </span>
                         <span className="text-xs text-frost/50">· {SLOT_DURATION_MINUTES} mins</span>
                       </div>
 
-                      {isMine && slot.status === "booked" && (
+                      {!isPassiveSession && isMine && slot.status === "booked" && (
                         <div className="text-xs text-frost/80 font-mono mt-1">
                           Check-in PIN: <span className="text-ice-blue font-bold tracking-widest bg-white/5 px-2 py-0.5 rounded border border-white/10">{slot.bookingCode}</span>
                         </div>
                       )}
-                      {slot.waitlist?.length > 0 && (
+                      {!isPassiveSession && slot.waitlist?.length > 0 && (
                         <div className="text-[11px] text-frost/50 mt-1">
                           {slot.waitlist.length} {slot.waitlist.length === 1 ? "resident" : "residents"} waiting
                           {isWaitlisted ? ` · your position is ${waitlistIndex + 1}` : ""}
@@ -954,7 +1015,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-3">
+                  {!isPassiveSession && <div className="flex items-center justify-end gap-3">
                     {isAvailable ? (
                       <button
                         onClick={() => handleAction("book", slot)}
@@ -1019,11 +1080,11 @@ export default function App() {
                               : "Join waitlist"}
                       </button>
                     ) : (
-                      <span className="text-xs text-frost/40 font-medium px-3 py-2">
-                        {slot.status === "checked_in" ? "Currently in use" : "Unavailable"}
+                      <span className="px-3 py-2 text-xs font-medium text-frost/40">
+                        {slot.status === "booked" ? "Waitlist closed" : "Session closed"}
                       </span>
                     )}
-                  </div>
+                  </div>}
                 </motion.div>
               );
             })}
@@ -1070,6 +1131,8 @@ export default function App() {
               <p className="text-[11px] text-frost/50 pt-1">
                 {currentGeyser?.location} · Schedule refreshes automatically every 15 seconds
               </p>
+            </div>
+          </div>
             </div>
           </div>
         </section>
