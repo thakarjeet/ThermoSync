@@ -307,10 +307,10 @@ button:disabled { cursor: not-allowed; }
 .rule svg { flex: none; color: var(--accent); margin-top: 2px; }
 .notice-quiet { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--text); font-size: 13px; }
 .notice-quiet svg { color: var(--warn); flex: none; }
-.notice-cleaning { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--ember) 42%, transparent); background: linear-gradient(120deg, color-mix(in srgb, var(--ember) 12%, transparent), var(--surface)); color: var(--text); font-size: 13px; }
-.notice-cleaning svg { color: var(--ember); flex: none; }
-.notice-cleaning.active { border-color: color-mix(in srgb, var(--hot) 48%, transparent); background: linear-gradient(120deg, color-mix(in srgb, var(--hot) 14%, transparent), var(--surface)); }
-.notice-cleaning.active svg { color: var(--hot); }
+.notice-cleaning { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent); background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent-2) 7%, var(--surface))); color: var(--text); font-size: 13px; box-shadow: 0 14px 32px -24px color-mix(in srgb, var(--accent) 70%, transparent); }
+.notice-cleaning svg { color: var(--accent); flex: none; }
+.notice-cleaning.active { border-color: color-mix(in srgb, var(--accent-2) 48%, transparent); background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 18%, transparent), color-mix(in srgb, var(--accent-2) 12%, var(--surface))); }
+.notice-cleaning.active svg { color: var(--accent-2); }
 
 /* ───────── Reservations / Insights / Lab ───────── */
 .res-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
