@@ -41,14 +41,14 @@ The bootstrap endpoint creates Demo University, Block A (3 floors, 6 bath areas,
 Prerequisites: AWS SAM CLI and Docker.
 
 ```bash
-docker compose up -d dynamodb-local
-cd backend
-sam validate --lint
-sam build
-sam local start-api --env-vars env.local.json --docker-network thermosync
+# Terminal 1 — starts DynamoDB Local, builds the function, and starts SAM
+npm run api
+
+# Terminal 2 — frontend at http://localhost:5173
+npm run dev
 ```
 
-In another terminal, run `npm run dev`. The SAM function connects to DynamoDB Local using `DYNAMODB_ENDPOINT`; the table and GSI are created automatically when the local store initializes. The SAM local function container is recycled between requests, so in-memory state is not suitable for this mode.
+Docker Desktop must be running, and `docker compose` and the AWS SAM CLI must be installed. `npm run api` starts the DynamoDB Local container and attaches SAM's function containers to the `thermosync` network; merely opening Docker Desktop does not start the database container. The SAM function connects using `DYNAMODB_ENDPOINT`; the table and GSI are created automatically when the local store initializes. The SAM local function container is recycled between requests, so in-memory state is not suitable for this mode. To validate the template, run `cd backend && sam validate --lint`.
 
 For deployment, set a unique `AuthSecret` (at least 32 characters) and the exact production `AllowedOrigin`, then run `sam deploy --guided`. The deployment template defaults `DemoTools` to false. Set `VITE_API_BASE` to the deployed API base URL when building the static frontend.
 
