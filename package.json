@@ -8,8 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "api": "cd backend && sam build && sam local start-api",
-    "api:py": "python backend/local_server.py 3001",
-    "test": "node --test src/schedule.test.js src/api.test.js src/session.test.js && python -m unittest discover -s backend/tests -t ."
+    "api:py": "python3 backend/local_server.py 3001",
+    "test": "node --test src/schedule.test.js src/api.test.js src/session.test.js && python3 -m unittest discover -s backend/tests -t ."
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

@@ -648,6 +648,163 @@ class V3ApiTests(unittest.TestCase):
         self.assertNotIn("studentId", json.dumps(overview))
         self.assertNotIn("bookingCode", json.dumps(overview))
 
+    def test_floor_insights_and_personal_summary_include_scoped_history(self):
+        _, organizer, _ = self.signup()
+        college_id = organizer["college"]["id"]
+        hostel_id = self.add_published_hostel(college_id)
+        hostel = self.store.get(f"HOSTEL#{hostel_id}", "META")
+        hostel["structure"]["floors"][0]["areas"].append(
+            {
+                "id": "area_b",
+                "name": "Bath Area B",
+                "bathrooms": [
+                    {"id": "bath_b1", "label": "Bathroom 1", "archived": False}
+                ],
+            }
+        )
+        self.store.put(hostel, expected_rev=hostel["rev"])
+        _, user, _ = self.request(
+            "POST",
+            "/api/users",
+            {
+                "collegeId": college_id,
+                "hostelId": hostel_id,
+                "floorId": "floor_ground",
+            },
+        )
+        token = f"{user['userId']}.{user['token']}"
+
+        status, result, _ = self.request(
+            "GET",
+            "/api/areas/floor_ground/insights",
+            token=token,
+            query={"scope": "floor", "range": "today"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            {item["areaId"] for item in result["insights"]["bathrooms"]},
+            {"area_a", "area_b"},
+        )
+        self.assertIn("rules", result["insights"])
+
+        profile = self.store.get(f"USER#{user['userId']}", "PROFILE")
+        profile.update(
+            {
+                "booked": 3,
+                "checkedIn": 1,
+                "missed": 1,
+                "cancelled": 1,
+                "hourHistogram": [0] * 18 + [3] + [0] * 5,
+            }
+        )
+        self.store.put(profile, expected_rev=profile["rev"])
+        self.store.put(
+            {
+                "pk": "BATH#bath_a1",
+                "sk": "DAY#2026-12-18",
+                "slots": [
+                    {
+                        "bookingHistory": [
+                            {
+                                "studentId": user["userId"],
+                                "sessionDate": "2026-12-18",
+                                "status": "completed",
+                            },
+                            {
+                                "studentId": user["userId"],
+                                "sessionDate": "2026-12-18",
+                                "status": "missed",
+                            },
+                        ]
+                    }
+                ],
+            },
+            expected_rev=0,
+        )
+        status, result, _ = self.request("GET", "/api/me/stats", token=token)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["stats"]["favoriteHour"], 18)
+        self.assertEqual(result["stats"]["checkInRatePercent"], 50)
+        self.assertEqual(result["stats"]["yesterdayActivity"]["total"], 2)
+        self.assertEqual(result["stats"]["yesterdayActivity"]["attended"], 1)
+        self.assertEqual(result["stats"]["yesterdayActivity"]["missed"], 1)
+
+    def test_demo_bootstrap_seed_and_reset_are_limited_to_demo_college(self):
+        os.environ["THERMOSYNC_DEMO_TOOLS"] = "false"
+        status, disabled, _ = self.request("POST", "/api/demo/bootstrap")
+        self.assertEqual(status, 403)
+        self.assertEqual(disabled["code"], "demo_disabled")
+
+        os.environ["THERMOSYNC_DEMO_TOOLS"] = "true"
+        status, demo, _ = self.request("POST", "/api/demo/bootstrap")
+        self.assertEqual(status, 200)
+        hostel = self.store.get(f"HOSTEL#{demo['hostelId']}", "META")
+        floors = hostel["structure"]["floors"]
+        self.assertEqual(len(floors), 3)
+        self.assertEqual(
+            sum(len(area["bathrooms"]) for floor in floors for area in floor["areas"]),
+            18,
+        )
+
+        _, demo_user, _ = self.request(
+            "POST",
+            "/api/users",
+            {
+                "collegeId": demo["collegeId"],
+                "hostelId": demo["hostelId"],
+                "floorId": floors[0]["id"],
+            },
+        )
+        demo_token = f"{demo_user['userId']}.{demo_user['token']}"
+        status, seeded, _ = self.request(
+            "POST", "/api/demo/seed", token=demo_token
+        )
+        self.assertEqual(status, 200)
+        self.assertGreater(seeded["seeded"], 0)
+        self.assertNotIn("bookingCode", json.dumps(seeded))
+
+        _, other_organizer, _ = self.signup(
+            email="other@example.test",
+            collegeName="Different College",
+            city="Pune",
+        )
+        other_hostel = self.add_published_hostel(other_organizer["college"]["id"])
+        _, other_user, _ = self.request(
+            "POST",
+            "/api/users",
+            {
+                "collegeId": other_organizer["college"]["id"],
+                "hostelId": other_hostel,
+                "floorId": "floor_ground",
+            },
+        )
+        status, forbidden, _ = self.request(
+            "POST",
+            "/api/demo/reset",
+            token=f"{other_user['userId']}.{other_user['token']}",
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(forbidden["code"], "forbidden")
+
+        status, reset, _ = self.request(
+            "POST", "/api/demo/reset", token=demo_token
+        )
+        self.assertEqual(status, 200)
+        self.assertGreater(reset["resetDays"], 0)
+        for bathroom in (
+            bathroom
+            for floor in floors
+            for area in floor["areas"]
+            for bathroom in area["bathrooms"]
+        ):
+            day = self.store.get(
+                f"BATH#{bathroom['id']}", "DAY#2026-12-19"
+            )
+            if day:
+                self.assertTrue(
+                    all(slot["status"] in ("available", "cleaning") for slot in day["slots"])
+                )
+
     def test_user_reservations_return_only_private_bookings_for_all_floor_bathrooms(self):
         _, organizer, _ = self.signup()
         hostel_id = self.add_published_hostel(organizer["college"]["id"])

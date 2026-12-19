@@ -216,6 +216,45 @@ class DynamoStore(Store):
         )
         self.table = resource.Table(table_name)
         self.client = self.table.meta.client
+        if endpoint_url:
+            self._ensure_local_table()
+
+    def _ensure_local_table(self):
+        try:
+            self.table.load()
+            return
+        except self.client.exceptions.ResourceNotFoundException:
+            pass
+
+        self.client.create_table(
+            TableName=self.table.name,
+            AttributeDefinitions=[
+                {"AttributeName": "pk", "AttributeType": "S"},
+                {"AttributeName": "sk", "AttributeType": "S"},
+                {"AttributeName": "gsi1pk", "AttributeType": "S"},
+                {"AttributeName": "gsi1sk", "AttributeType": "S"},
+            ],
+            KeySchema=[
+                {"AttributeName": "pk", "KeyType": "HASH"},
+                {"AttributeName": "sk", "KeyType": "RANGE"},
+            ],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "gsi1",
+                    "KeySchema": [
+                        {"AttributeName": "gsi1pk", "KeyType": "HASH"},
+                        {"AttributeName": "gsi1sk", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        self.table.wait_until_exists()
+        self.client.update_time_to_live(
+            TableName=self.table.name,
+            TimeToLiveSpecification={"Enabled": True, "AttributeName": "ttl"},
+        )
 
     def get(self, pk, sk):
         result = self.table.get_item(

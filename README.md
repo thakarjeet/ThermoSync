@@ -1,87 +1,102 @@
 # ThermoSync
 
-Reserve hostel hot-water sessions instead of queueing in the cold. A React + Vite app talks to a Python Lambda that runs locally with **AWS SAM CLI** and deploys to AWS with one command.
+ThermoSync is a live multi-college hot-water session booking app. React + Vite serves the frontend; a Python API owns college structures, bathroom schedules, bookings, identities, and aggregate insights.
 
-## What's in v2.2
+## What is implemented
 
-**App**
-- Full app shell with a collapsible sidebar (icon rail with tooltips, mobile drawer, bathroom switcher with live status dots, nav badges, daily-quota meter, API connection status, light/dark theme). Collapse state, theme and view survive reloads; views are deep-linkable (`#reservations`).
-- **Live status** ring per bathroom with a real-time countdown, plus a **Smart pick** (quietest session in the next 4 hours) and **Next open** one-click reserve.
-- **Day at a glance** timeline of every session (open / yours / reserved / live) with quiet hours and a "now" marker.
-- Reserve, waitlist (also during the 3-minute grace), PIN check-in, cancel, **add to calendar (.ics)**, copy PIN, toasts.
-- **My reservations**: active, waitlist position and history.
-- **Insights**: demand-by-hour chart, utilisation, no-show rate, bathroom comparison, rules read live from the API.
-- **Demo lab**: one-click "simulate a busy evening" and reset (served by the Lambda), backend health, and a 3-minute demo script.
+- First-launch role selection with switchable Organizer and User roles.
+- Organizer sign-up/login, college invite codes, a resumable hostel setup wizard, publishing/editing/archiving, and aggregate-only dashboards.
+- User gate and college search, three-step college/hostel/floor onboarding, and saved server-issued user credentials.
+- Bathroom schedule tabs by bath area and bathroom, server-generated availability, booking/waitlist/check-in/cancel, reservations across the floor, and server-backed personal and area insights.
+- Demo University bootstrap, seeded demo reservations, and reset controls. Demo tools are hidden unless enabled and only affect Demo University.
+- Server-side slot rules and time-zone handling, optimistic revisions, per-user daily quota, and MemoryStore, FileStore, and DynamoDB-backed storage.
 
-**Backend (Lambda on SAM)**
-- `GET /api/health`, `POST /api/{book|waitlist|check-in|cancel|expire}`, and demo-only `POST /api/{seed|reset}` (switch off with `DemoTools=false`).
-- CORS headers, API throttling, rules unchanged (20-min sessions, 2-min reheat, 2 bookings/day, 3-min check-in grace, 2-min waitlist offer).
-- **Optional DynamoDB persistence** (`PersistState=true`) with optimistic concurrency, so state is shared across Lambda instances once deployed.
-- Falls back to in-browser logic if the API is unreachable.
+Organizers receive aggregate counts and trends only; they cannot retrieve resident identities, booking PINs, or per-student activity.
 
-This is still a hackathon prototype: the resident ID is a per-browser UUID, not authentication, and it does not control physical equipment.
+## Run locally without Docker
 
-## Run locally
-
-Prerequisites: Node.js, [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html) and Docker running. No AWS account or credentials are needed for local commands.
+Prerequisites: Node.js, npm, and Python 3.12 or newer.
 
 ```bash
-# terminal 1 – Lambda API through SAM (uses Docker)
-npm run api            # = cd backend && sam build && sam local start-api   (port 3001 via samconfig.toml)
+npm ci
 
-# terminal 2 – website
-npm install
-npm run dev            # http://localhost:5173, /api is proxied to port 3001
+# Terminal 1 — persistent local API data in backend/.data/store.json
+npm run api:py
+
+# Terminal 2 — frontend at http://localhost:5173
+npm run dev
 ```
 
-No Docker? `npm run api:py` serves the **same Lambda handler** through a tiny Python server on port 3001. If no API is running at all, the sidebar shows "Browser demo mode" and everything still works in the browser.
-
-## Deploy to AWS (optional)
+The local API uses FileStore by default and preserves organizer, hostel, and booking data across restarts. Set `THERMOSYNC_DEMO_TOOLS=true` before starting the API to enable demo setup and controls:
 
 ```bash
+THERMOSYNC_DEMO_TOOLS=true npm run api:py
+curl -X POST http://localhost:3001/api/demo/bootstrap
+```
+
+The bootstrap endpoint creates Demo University, Block A (3 floors, 6 bath areas, 18 bathrooms), and its demo organizer account. Demo-only sign-in is `demo@thermosync.local` / `ThermoSyncDemo2026!`. Do not enable the demo tools or use these credentials for a real deployment.
+
+## Run locally with SAM and DynamoDB Local
+
+Prerequisites: AWS SAM CLI and Docker.
+
+```bash
+docker compose up -d dynamodb-local
 cd backend
 sam validate --lint
 sam build
-sam deploy --guided     # defaults in samconfig.toml: StageName=prod PersistState=true DemoTools=false
+sam local start-api --env-vars env.local.json --docker-network thermosync
 ```
 
-Copy the `ApiUrl` output into `VITE_API_BASE` (e.g. `VITE_API_BASE=https://abc123.execute-api.ap-south-1.amazonaws.com/prod npm run build`) and host `dist/` anywhere static. Demo tools remain enabled by the SAM template for local demonstrations, but are disabled by the deployment profile.
+In another terminal, run `npm run dev`. The SAM function connects to DynamoDB Local using `DYNAMODB_ENDPOINT`; the table and GSI are created automatically when the local store initializes. The SAM local function container is recycled between requests, so in-memory state is not suitable for this mode.
 
-Template parameters: `ReheatingGapMinutes`, `StageName`, `PersistState`, `DemoTools`.
+For deployment, set a unique `AuthSecret` (at least 32 characters) and the exact production `AllowedOrigin`, then run `sam deploy --guided`. The deployment template defaults `DemoTools` to false. Set `VITE_API_BASE` to the deployed API base URL when building the static frontend.
 
-## Tests
+## API overview
+
+- Public: `GET /api/status`, `GET /api/health`, `GET /api/colleges?q=`, `GET /api/colleges/{id}/hostels`, `GET /api/hostels/{id}/structure`.
+- User: `POST /api/users`, `GET|PUT /api/me`, `GET /api/me/stats`, `GET /api/me/reservations`, `GET /api/hostels/{id}/availability`, `GET /api/bathrooms/{id}/slots`, `POST /api/bathrooms/{id}/slots/{slotId}/{book|waitlist|check-in|cancel}`, and `GET /api/areas/{id}/insights`.
+- Organizer: `POST /api/org/signup|login`, `GET /api/org/me`, `GET|POST /api/org/hostels`, `PUT /api/org/hostels/{id}`, `POST /api/org/hostels/{id}/{publish|archive}`, and `GET /api/org/overview`.
+- Demo-only: `POST /api/demo/bootstrap`, `POST /api/demo/seed`, and `POST /api/demo/reset`.
+
+User and organizer routes require a bearer credential. User tokens are random and stored hashed; organizer tokens are signed and expire after 12 hours. Passwords are hashed with PBKDF2-HMAC-SHA256. Request bodies are limited to 10 KB.
+
+## Data model and rules
+
+The single-table DynamoDB model uses `pk`/`sk`, an optional college-search GSI, and a 30-day TTL for bathroom-day records. Each bathroom has an independently generated local-time schedule and optimistic revision. The local FileStore is appropriate for development only; DynamoDB is required for shared multi-instance production use.
+
+A session lasts 20 minutes, with a 2-minute reheating gap, two bookings per user per hostel-local day, check-in within 3 minutes, and a 2-minute waitlist offer. Quiet hours are 1:00–5:00 AM. Two 30-minute cleaning breaks begin at the nearest generated session end to 10:00 AM and 3:00 PM.
+
+## Tests and build
 
 ```bash
-npm test                                           # JS schedule tests + backend tests
-python -m unittest discover -s backend/tests -t .  # backend only (32 tests)
-node --test src/schedule.test.js                   # schedule only
+npm test
+npm run build
 ```
+
+`npm test` runs the JavaScript schedule/API/session tests and Python unit tests. When SAM CLI is installed, also run `sam validate --lint` and `sam build` from `backend/`.
 
 ## Project map
 
 | Path | Purpose |
 | --- | --- |
-| `src/App.jsx` | State, actions, routing between views |
-| `src/engine.js` | Booking rules (offline fallback), API client, derived data, .ics export |
-| `src/components/` | `Sidebar`, `BookView`, `Views` (reservations / insights / demo lab), `Dialogs` |
-| `src/styles.css` | Design tokens (dark + light) and all component styles |
-| `backend/src/app.py` | Lambda handler |
-| `backend/src/scheduling.py` | Canonical hostel-timezone bathroom schedule and cleaning breaks |
-| `backend/template.yaml`, `backend/samconfig.toml` | SAM template and defaults |
-| `backend/local_server.py` | Docker-free stand-in for `sam local start-api` |
+| `src/App.jsx` | Role selection and hash-route shell |
+| `src/UserApp.jsx`, `src/OrganizerApp.jsx` | Role-specific session state and navigation |
+| `src/screens/` | Role chooser, onboarding, organizer setup/dashboard, user insights, and demo lab |
+| `src/ResidentApp.jsx` | User booking, bathroom tabs, polling, reservations, and actions |
+| `src/api.js`, `src/session.js` | API transport, server-clock offset, and browser sessions |
+| `backend/src/v3_api.py` | Multi-college API, identity, booking, and analytics |
+| `backend/src/scheduling.py` | Canonical time-zone-aware bathroom slot generation |
+| `backend/src/store.py` | MemoryStore, FileStore, and DynamoStore |
+| `backend/local_server.py` | Docker-free local API server |
+| `backend/template.yaml` | AWS SAM function, API, and DynamoDB table |
+| `docker-compose.yml` | DynamoDB Local |
 
-## Decisions
+## Decisions and known limitations
 
-- Slot dates, quiet hours, and cleaning-break targets use the hostel's IANA time zone; API timestamps remain UTC.
-- Slot IDs use the bathroom ID and hostel-local date/time, so refreshing a day's schedule does not change its identifiers.
-- Cleaning starts at the end of the generated session nearest each target (10:00 and 15:00 local time); equal-distance ties choose the earlier session.
-
-## Demo checklist
-
-1. Open **Demo lab** → *Reset*, then *Simulate a busy evening*.
-2. On **Book a session** show the live ring and timeline, then reserve the Smart pick; show the PIN and the sidebar quota.
-3. Try a third booking (blocked by the daily limit) and join a waitlist.
-4. Open **My reservations**, add to calendar, and check in with the PIN when the session starts.
-5. Open **Insights**, then show SAM running the Lambda, `/api/health`, and `sam deploy`.
-
-For the event submission: list the coding assistants used, credit outside code/assets, publish the repo, and add a YouTube demo under three minutes. Never commit AWS keys or real student data.
+- Schedule dates, quiet hours, and cleaning-break targets use the college's IANA time zone; API timestamps use UTC.
+- Slot IDs are deterministic per bathroom and hostel-local date/time. Structure IDs are immutable and labels can change independently.
+- Clearing browser storage creates a new user profile; registered profiles, not devices or verified identities, are counted as users.
+- Organizer email is not verified, password reset is out of scope, and the demo organizer is intentionally shared test access.
+- Use DynamoDB for production concurrency and persistence. FileStore is a local development option, not a distributed database.
+- The browser acceptance flow has been manually verified against the local API; no automated Playwright test suite is included yet.

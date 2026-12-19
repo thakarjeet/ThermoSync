@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CalendarClock, Clock, Menu, Moon, RefreshCw, Ticket, UserRound } from "lucide-react";
+import { CalendarClock, Clock, FlaskConical, Menu, Moon, RefreshCw, Ticket, UserRound } from "lucide-react";
 import { apiRequest, getServerNow } from "./api.js";
 import { getUserSession, sessionCredential } from "./session.js";
 import {
@@ -11,9 +11,11 @@ import { LiveCard, Rules, SlotRow, Timeline } from "./components/BookView.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import { CheckInDialog, Toasts } from "./components/Dialogs.jsx";
 import PlaceTabs from "./screens/user/PlaceTabs.jsx";
+import Insights from "./screens/user/Insights.jsx";
 import Reservations from "./screens/user/Reservations.jsx";
+import DemoLab from "./screens/user/DemoLab.jsx";
 
-const VIEWS = ["book", "reservations", "insights"];
+const VIEWS = ["book", "reservations", "insights", "lab"];
 const MAX_DAILY_BOOKINGS = MAX_BOOKINGS_PER_DAY;
 
 function safeGet(key, fallback) {
@@ -76,9 +78,14 @@ function ToastMessage({ kind, text }) {
   return { id: `${Date.now()}-${Math.random()}`, kind, text };
 }
 
-export default function ResidentApp({ session: activeSession, location, onSwitchRole }) {
+export default function ResidentApp({ session: activeSession, location, status, onSwitchRole }) {
   const session = activeSession || getUserSession();
   const token = sessionCredential(session);
+  const demoVisible = Boolean(
+    status?.demoTools &&
+    status.demoCollegeId &&
+    status.demoCollegeId === location?.college?.id
+  );
   const hostel = location?.hostel;
   const floor = location?.floor;
   const selectionKey = `thermosync-selection-v3:${session?.userId || "resident"}`;
@@ -360,6 +367,10 @@ export default function ResidentApp({ session: activeSession, location, onSwitch
     setDrawer(false);
   }, []);
 
+  useEffect(() => {
+    if (view === "lab" && !demoVisible) navigate("book");
+  }, [demoVisible, navigate, view]);
+
   function chooseArea(areaId) {
     const area = areas.find((item) => item.id === areaId);
     if (!area) return;
@@ -448,7 +459,8 @@ export default function ResidentApp({ session: activeSession, location, onSwitch
   const titles = {
     book: [greeting, `Book a session · ${formatDate(new Date(clock))}`],
     reservations: ["My reservations", "Your sessions across this floor"],
-    insights: ["Insights", "Your hot-water plan"]
+    insights: ["Insights", "Your hot-water plan"],
+    lab: ["Demo lab", "Try the safe Demo University workspace"]
   };
   const title = titles[view] || titles.book;
   const reservationsCount = reservations.filter((slot) =>
@@ -459,6 +471,7 @@ export default function ResidentApp({ session: activeSession, location, onSwitch
     { id: "reservations", label: "My reservations", Icon: Ticket },
     { id: "insights", label: "Insights", Icon: UserRound }
   ];
+  if (demoVisible) navItems.push({ id: "lab", label: "Demo lab", Icon: FlaskConical });
 
   return (
     <div className={`app ${collapsed ? "collapsed" : ""}`}>
@@ -604,17 +617,10 @@ export default function ResidentApp({ session: activeSession, location, onSwitch
             />
           )}
           {view === "insights" && (
-            <section className="card">
-              <p className="eyebrow">Personal insights</p>
-              <h2 className="h2">Your hot-water plan</h2>
-              <p className="sub">Your private activity and bath-area analytics are being connected to the new server-backed insights view.</p>
-              <div className="stats">
-                <article className="card stat"><small>Sessions left today</small><b>{stats?.quotaRemainingToday ?? "—"}</b><span>Across all bathrooms</span></article>
-                <article className="card stat"><small>Booked</small><b>{stats?.booked ?? "—"}</b><span>Lifetime reservations</span></article>
-                <article className="card stat"><small>Attended</small><b>{stats?.checkedIn ?? "—"}</b><span>Successful check-ins</span></article>
-                <article className="card stat"><small>Missed</small><b>{stats?.missed ?? "—"}</b><span>Missed check-ins</span></article>
-              </div>
-            </section>
+            <Insights structure={structure} location={location} stats={stats} session={session} />
+          )}
+          {view === "lab" && demoVisible && (
+            <DemoLab token={token} onRefresh={refreshPageData} />
           )}
         </main>
       </div>

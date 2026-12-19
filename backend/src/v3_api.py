@@ -1117,6 +1117,12 @@ def _expire_day(store, day_item, session_date, now, time_zone):
     for slot in day_item["slots"]:
         if slot.get("status") == "checked_in" and now >= _slot_time(slot["endAt"]):
             slot["status"] = "completed"
+            _update_booking_history(
+                slot,
+                slot.get("studentId"),
+                session_date,
+                {"status": "completed"},
+            )
             changed = True
             continue
         if slot.get("status") != "booked" or not slot.get("checkInDeadline"):
@@ -1714,6 +1720,16 @@ def _area_analytics(store, hostel, records, today, range_name):
         "busiestHour": busiest,
         "quietestHour": quietest,
         "bathrooms": bathroom_results,
+        "rules": {
+            "sessionMinutes": 20,
+            "reheatingGapMinutes": int(
+                os.getenv("THERMOSYNC_REHEATING_GAP_MINUTES", "2")
+            ),
+            "dailyBookingLimit": 2,
+            "checkInGraceMinutes": 3,
+            "waitlistOfferMinutes": 2,
+            "quietHours": "1:00 AM–5:00 AM",
+        },
     }
 
 
@@ -1722,8 +1738,9 @@ def _user_stats(store, profile):
     college = _college(store, profile["collegeId"])
     zone = ZoneInfo(college["timeZone"])
     today = datetime.now(zone).date()
+    yesterday = today - timedelta(days=1)
     quota = _quota_item(store, profile["id"], today)
-    records = _bathroom_records(hostel)
+    records = _bathroom_records(hostel, floor_id=profile["floorId"])
     owned = []
     for record in records:
         day = _load_bathroom_day(
@@ -1751,16 +1768,264 @@ def _user_stats(store, profile):
         ),
         None,
     )
+    yesterday_keys = [
+        {
+            "pk": f"BATH#{record['bathroom']['id']}",
+            "sk": f"DAY#{yesterday.isoformat()}",
+        }
+        for record in records
+    ]
+    yesterday_activity = {
+        "booked": 0,
+        "attended": 0,
+        "missed": 0,
+        "cancelled": 0,
+    }
+    for day in store.batch_get(yesterday_keys):
+        for slot in day.get("slots", []):
+            for entry in slot.get("bookingHistory") or []:
+                if (
+                    entry.get("studentId") != profile["id"]
+                    or entry.get("sessionDate") != yesterday.isoformat()
+                ):
+                    continue
+                status = entry.get("status")
+                if status in ("booked", "checked_in", "completed", "missed", "cancelled"):
+                    yesterday_activity["booked"] += 1
+                if status in ("checked_in", "completed"):
+                    yesterday_activity["attended"] += 1
+                if status in ("missed", "cancelled"):
+                    yesterday_activity[status] += 1
+    checked_in = int(profile.get("checkedIn", 0))
+    missed = int(profile.get("missed", 0))
+    histogram = profile.get("hourHistogram", [0] * 24)
+    favorite_hour = max(range(24), key=lambda hour: histogram[hour]) if any(histogram) else None
     return {
         "quotaUsedToday": int(quota.get("used", 0)),
         "quotaRemainingToday": max(0, 2 - int(quota.get("used", 0))),
         "nextSession": next_session,
         "booked": int(profile.get("booked", 0)),
         "cancelled": int(profile.get("cancelled", 0)),
-        "checkedIn": int(profile.get("checkedIn", 0)),
-        "missed": int(profile.get("missed", 0)),
-        "hourHistogram": profile.get("hourHistogram", [0] * 24),
+        "checkedIn": checked_in,
+        "missed": missed,
+        "checkInRatePercent": round(100 * checked_in / (checked_in + missed))
+        if checked_in + missed
+        else 0,
+        "favoriteHour": favorite_hour,
+        "hourHistogram": histogram,
+        "yesterdayActivity": {
+            **yesterday_activity,
+            "total": yesterday_activity["booked"],
+        },
     }
+
+
+def _demo_college(store):
+    normalized = normalized_name("Demo University")
+    city = normalized_name("ThermoSync Demo")
+    for reference in store.query("COLLEGE_INDEX"):
+        college = store.get(f"COLLEGE#{reference['collegeId']}", "META")
+        if (
+            college
+            and college.get("normalizedName") == normalized
+            and college.get("normalizedCity", "") == city
+        ):
+            return college
+    return None
+
+
+def _demo_bootstrap(store):
+    if os.getenv("THERMOSYNC_DEMO_TOOLS", "false").strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+    ):
+        raise ApiError(403, "Demo tools are disabled on this deployment.", "demo_disabled")
+
+    demo_email = "demo@thermosync.local"
+    demo_password = os.getenv("THERMOSYNC_DEMO_PASSWORD", "ThermoSyncDemo2026!")
+    email_pk = f"ORG_EMAIL#{hashlib.sha256(demo_email.encode('utf-8')).hexdigest()}"
+    email_index = store.get(email_pk, "ACCOUNT")
+    college = _demo_college(store)
+    if email_index:
+        account = store.get(f"ORG#{email_index['organizerId']}", "ACCOUNT")
+        if not account or (college and account.get("collegeId") != college["id"]):
+            raise ApiError(409, "The reserved demo organizer account is inconsistent.", "demo_conflict")
+        college = _college(store, account["collegeId"])
+        if (
+            normalized_name(college.get("name")) != normalized_name("Demo University")
+            or normalized_name(college.get("city")) != normalized_name("ThermoSync Demo")
+        ):
+            raise ApiError(409, "The reserved demo organizer account is inconsistent.", "demo_conflict")
+        account["passwordHash"] = password_digest(demo_password)
+        store.put(account, expected_rev=account.get("rev", 0))
+    else:
+        signup = {
+            "email": demo_email,
+            "password": demo_password,
+            "collegeName": "Demo University",
+            "city": "ThermoSync Demo",
+            "timeZone": "UTC",
+        }
+        if college:
+            signup["inviteCode"] = college["inviteCode"]
+        created = _create_organizer(store, signup)
+        college = _college(store, created["college"]["id"])
+
+    hostels = _hostels_for_college(store, college["id"])
+    demo_hostel = next((item for item in hostels if item["name"] == "Block A"), None)
+    if not demo_hostel:
+        if len(hostels) >= 30:
+            raise ApiError(409, "The demo college has reached its hostel limit.", "demo_conflict")
+        floors = []
+        for floor_index, label in enumerate(("Ground", "1st floor", "2nd floor")):
+            areas = []
+            for area_index in range(2):
+                areas.append(
+                    {
+                        "id": _new_structure_id("ba"),
+                        "name": f"Bath Area {chr(65 + area_index)}",
+                        "archived": False,
+                        "bathrooms": [
+                            {
+                                "id": _new_structure_id("bath"),
+                                "label": f"Bathroom {bathroom_index + 1}",
+                                "archived": False,
+                            }
+                            for bathroom_index in range(3)
+                        ],
+                    }
+                )
+            floors.append(
+                {
+                    "id": _new_structure_id("fl"),
+                    "label": label,
+                    "archived": False,
+                    "areas": areas,
+                }
+            )
+        structure = {"floors": floors}
+        hostel_id = f"h_{secrets.token_hex(6)}"
+        demo_hostel = {
+            "pk": f"HOSTEL#{hostel_id}",
+            "sk": "META",
+            "id": hostel_id,
+            "collegeId": college["id"],
+            "name": "Block A",
+            "published": True,
+            "archived": False,
+            "structure": structure,
+            "userCount": 0,
+            "createdAt": _server_time(),
+            "updatedAt": _server_time(),
+        }
+        updated_college = {**college, "hostelCount": int(college.get("hostelCount", 0)) + 1}
+        operations = [
+            {"item": demo_hostel, "expected_rev": 0},
+            {
+                "item": {
+                    "pk": f"HOSTELS#{college['id']}",
+                    "sk": f"HOSTEL#{hostel_id}",
+                    "hostelId": hostel_id,
+                },
+                "expected_rev": 0,
+            },
+            {"item": updated_college, "expected_rev": college.get("rev", 0)},
+            *_floor_counter_creates(hostel_id, structure),
+        ]
+        try:
+            store.transact(operations)
+        except StoreConflict as error:
+            raise ApiError(409, "The demo workspace was created concurrently. Retry.", "conflict") from error
+        college = updated_college
+    return {
+        "collegeId": college["id"],
+        "hostelId": demo_hostel["id"],
+        "bathroomCount": len(_active_bathrooms(demo_hostel)),
+        "organizerEmail": demo_email,
+        "message": "Demo University is ready with Block A, three floors, and 18 bathrooms.",
+    }
+
+
+def _demo_hostel_records(store):
+    college = _demo_college(store)
+    if not college:
+        raise ApiError(409, "Run demo bootstrap before using the demo tools.", "demo_not_ready")
+    hostels = _hostels_for_college(store, college["id"])
+    return college, [
+        (hostel, record)
+        for hostel in hostels
+        if hostel.get("published") and not hostel.get("archived")
+        for record in _bathroom_records(hostel)
+    ]
+
+
+def _demo_seed(store):
+    college, hostels = _demo_hostel_records(store)
+    now = datetime.now(timezone.utc)
+    session_date = datetime.now(ZoneInfo(college["timeZone"])).date()
+    seeded = 0
+    for _, record in hostels:
+        if seeded >= 12:
+            break
+        bathroom_id = record["bathroom"]["id"]
+        day = _load_bathroom_day(store, bathroom_id, session_date, college["timeZone"])
+        candidates = [
+            slot
+            for slot in day["slots"]
+            if slot.get("status") == "available" and _slot_time(slot["startAt"]) > now
+        ]
+        for slot in candidates[::4][:1]:
+            user_id = f"demo-student-{seeded + 1}"
+            booking_code = secrets.token_hex(3).upper()
+            slot.update(
+                {
+                    "status": "booked",
+                    "studentId": user_id,
+                    "bookingCode": booking_code,
+                    "bookedAt": _server_time(),
+                    "checkInDeadline": (
+                        _slot_time(slot["startAt"]) + timedelta(minutes=3)
+                    ).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                    "waitlist": [],
+                    "waitlistClosed": False,
+                }
+            )
+            slot.setdefault("bookingHistory", []).append(
+                {
+                    "studentId": user_id,
+                    "bookedAt": slot["bookedAt"],
+                    "sessionDate": session_date.isoformat(),
+                    "status": "booked",
+                }
+            )
+            store.put(day, expected_rev=day.get("rev", 0))
+            seeded += 1
+            if seeded >= 12:
+                break
+    return {"seeded": seeded, "message": f"Added {seeded} synthetic demo reservations."}
+
+
+def _demo_reset(store):
+    college, hostels = _demo_hostel_records(store)
+    reset_days = 0
+    for _, record in hostels:
+        bathroom_id = record["bathroom"]["id"]
+        for day in store.query(f"BATH#{bathroom_id}", "DAY#"):
+            try:
+                session_date = datetime.strptime(day["sk"][4:], "%Y-%m-%d").date()
+            except (KeyError, ValueError):
+                continue
+            updated = {
+                **day,
+                "slots": generate_daily_slots(
+                    session_date, bathroom_id, college["timeZone"]
+                ),
+                "ttl": int(time.time()) + 30 * 24 * 60 * 60,
+            }
+            store.put(updated, expected_rev=day.get("rev", 0))
+            reset_days += 1
+    return {"resetDays": reset_days, "message": "Demo reservations and waitlists were reset."}
 
 
 def _user_reservations(store, profile):
@@ -1797,14 +2062,34 @@ def _dispatch(method, path, event, data, store):
             return result
     if method == "GET" and path == "/api/status":
         colleges = store.query("COLLEGE_INDEX")
+        demo_college = _demo_college(store)
+        demo_enabled = os.getenv("THERMOSYNC_DEMO_TOOLS", "false").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
         ready = any(_published_hostels(store, item["collegeId"]) for item in colleges)
         return {
             "ready": ready,
             "collegeCount": len(colleges),
-            "demoTools": os.getenv("THERMOSYNC_DEMO_TOOLS", "false").strip().lower()
-            in ("1", "true", "yes"),
+            "demoTools": demo_enabled,
+            "demoCollegeId": demo_college["id"] if demo_enabled and demo_college else None,
             "version": "3.0.0",
         }
+    if path == "/api/demo/bootstrap" and method == "POST":
+        return _demo_bootstrap(store)
+    if path in ("/api/demo/seed", "/api/demo/reset") and method == "POST":
+        principal = authenticated_principal(event, store)
+        demo_college = _demo_college(store)
+        if (
+            principal["role"] != "user"
+            or not demo_college
+            or principal["item"].get("collegeId") != demo_college["id"]
+        ):
+            raise ApiError(403, "Demo tools are only available to Demo University residents.", "forbidden")
+        if path.endswith("/seed"):
+            return _demo_seed(store)
+        return _demo_reset(store)
     if method == "GET" and path == "/api/colleges":
         query = _query(event).get("q", "")
         normalized_query = normalized_name(query)
@@ -1919,12 +2204,26 @@ def _dispatch(method, path, event, data, store):
             raise ApiError(403, "This action is only available to users.", "forbidden")
         profile = principal["item"]
         hostel = _hostel(store, profile["hostelId"])
-        records = _bathroom_records(hostel, area_id=parts[3])
-        if not records:
-            raise ApiError(404, "We couldn't find that bath area.", "not_found")
+        query = _query(event)
+        scope = query.get("scope", "area")
+        if scope == "floor":
+            floor_id = parts[3]
+            floor_exists = any(
+                floor.get("id") == floor_id and not floor.get("archived")
+                for floor in (hostel.get("structure") or {}).get("floors", [])
+            )
+            records = _bathroom_records(hostel, floor_id=floor_id)
+            if not floor_exists or not records:
+                raise ApiError(404, "We couldn't find that floor.", "not_found")
+        elif scope == "area":
+            records = _bathroom_records(hostel, area_id=parts[3])
+            if not records:
+                raise ApiError(404, "We couldn't find that bath area.", "not_found")
+        else:
+            raise ApiError(400, "Scope must be area or floor.", "invalid_scope")
         college = _college(store, profile["collegeId"])
         today = datetime.now(ZoneInfo(college["timeZone"])).date()
-        range_name = _query(event).get("range", "today")
+        range_name = query.get("range", "today")
         if range_name not in ("today", "7d"):
             raise ApiError(400, "Range must be today or 7d.", "invalid_range")
         return {

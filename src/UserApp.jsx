@@ -95,7 +95,7 @@ export default function UserApp({ onSwitchRole }) {
   }
 
   if (session?.token && !needsOnboarding && !forceOnboarding) {
-    return <ResidentApp session={session} location={location} onSwitchRole={onSwitchRole} />;
+    return <ResidentApp session={session} location={location} status={status} onSwitchRole={onSwitchRole} />;
   }
 
   return (

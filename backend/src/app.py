@@ -596,7 +596,14 @@ def handler(event, _context):
             "/api/me/stats",
             "/api/me/reservations",
         ) or path.startswith(
-            ("/api/colleges/", "/api/hostels/", "/api/org/", "/api/bathrooms/", "/api/areas/")
+            (
+                "/api/colleges/",
+                "/api/hostels/",
+                "/api/org/",
+                "/api/bathrooms/",
+                "/api/areas/",
+                "/api/demo/",
+            )
         ):
             result = _v3_handler(event, _configured_store())
             if result is not None:
