@@ -1,12 +1,12 @@
 import { CircleAlert, CircleCheck } from "lucide-react";
 import { formatTime } from "../engine.js";
 
-export function CheckInDialog({ slot, geyser, pin, onPin, error, busy, onSubmit, onClose }) {
+export function CheckInDialog({ slot, bathroom, pin, onPin, error, busy, onSubmit, onClose }) {
   return (
     <div className="modal-wrap" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <form className="modal" role="dialog" aria-modal="true" aria-labelledby="ci-title" onSubmit={onSubmit}>
         <h3 id="ci-title">Confirm your check-in</h3>
-        <p className="sub">{geyser?.name} · {formatTime(slot.startAt)} – {formatTime(slot.endAt)}. Enter the 6-character PIN from your reservation.</p>
+        <p className="sub">{bathroom?.name} · {formatTime(slot.startAt)} – {formatTime(slot.endAt)}. Enter the 6-character PIN from your reservation.</p>
         <input className="pin-input" value={pin} onChange={(e) => onPin(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))}
           placeholder="ABC123" maxLength={6} autoFocus autoComplete="one-time-code" spellCheck="false" aria-label="Check-in PIN" />
         {error && <p className="err" role="alert">{error}</p>}

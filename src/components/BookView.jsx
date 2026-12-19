@@ -1,15 +1,15 @@
 import { CalendarPlus, Check, ChevronRight, Clock, Copy, Droplets, Hourglass, Lightbulb, Moon, ShieldCheck, Sparkles, Timer } from "lucide-react";
 import {
   CHECK_IN_GRACE_MINUTES, MAX_BOOKINGS_PER_DAY, REHEAT_COOLDOWN_MINUTES_VALUE, SLOT_MINUTES, WAITLIST_CHECK_IN_MINUTES,
-  formatCountdown, formatTime, isOwned, relativeTime, waitlistPosition, STATE_LABEL
+  formatCountdown, formatTime, relativeTime, STATE_LABEL
 } from "../engine.js";
 
 /** One place that decides how a session looks and which actions it offers. */
-export function describeSlot(slot, { now, residentId, ownedBookings }) {
+export function describeSlot(slot, { now }) {
   const start = new Date(slot.startAt).getTime();
   const started = start <= now;
-  const mine = isOwned(slot, ownedBookings);
-  const pos = waitlistPosition(slot, residentId);
+  const mine = Boolean(slot.mine);
+  const pos = slot.myWaitlistPosition ? slot.myWaitlistPosition - 1 : -1;
   const deadline = slot.checkInDeadline ? new Date(slot.checkInDeadline).getTime() : null;
   const expired = deadline !== null && now > deadline;
   const d = { mine, pos, started, start, deadline, expired, passive: false, kind: "booked", label: "Reserved", chip: "ember" };
@@ -36,7 +36,7 @@ export function Pin({ code, onCopy }) {
   );
 }
 
-export function LiveCard({ geyser, state, now, smart, nextOpen, onBook, busy, limitReached, used }) {
+export function LiveCard({ bathroom, state, now, smart, nextOpen, onBook, busy, limitReached, used }) {
   const left = state.until ? state.until - now : 0;
   const running = state.kind === "in_use" || state.kind === "held" || state.kind === "running" || state.kind === "cleaning";
   const progress = running
@@ -57,7 +57,7 @@ export function LiveCard({ geyser, state, now, smart, nextOpen, onBook, busy, li
   );
   return (
     <div className="hero-grid">
-      <section className="card live" data-kind={state.kind} aria-label={`${geyser.name} status`}>
+      <section className="card live" data-kind={state.kind} aria-label={`${bathroom.name} status`}>
         <div className="dial" role="timer" aria-label={`${formatCountdown(left)} remaining`}>
           <svg viewBox="0 0 176 176" aria-hidden="true">
             <defs>
@@ -76,23 +76,23 @@ export function LiveCard({ geyser, state, now, smart, nextOpen, onBook, busy, li
           </div>
         </div>
         <div className="live-meta">
-          <div><p className="eyebrow">{geyser.name} · {geyser.location}</p><h2>{headline}</h2></div>
+          <div><p className="eyebrow">{bathroom.name} · {bathroom.location}</p><h2>{headline}</h2></div>
           <div className="facts">
             <span className={`chip ${hot ? "hot" : "free"} pulse`}>{STATE_LABEL[state.kind]}</span>
             <span className="chip"><Clock size={11} /> {SLOT_MINUTES} min</span>
             <span className="chip"><Droplets size={11} /> {REHEAT_COOLDOWN_MINUTES_VALUE} min reheat</span>
           </div>
-          <span className="temp"><Droplets size={15} /> {geyser.temp}°C · demo reading</span>
-          <div className={`geyser-showcase ${hot ? "active" : ""}`} aria-label={`${geyser.name} live geyser showcase`}>
-            <div className="geyser-unit">
-              <i className="geyser-glow" />
-              <i className="geyser-tank" />
-              <i className="geyser-pipe" />
-              <i className="geyser-drop drop-1" />
-              <i className="geyser-drop drop-2" />
-              <i className="geyser-drop drop-3" />
+          {Number.isFinite(bathroom.temp) && <span className="temp"><Droplets size={15} /> {bathroom.temp}°C · demo reading</span>}
+          <div className={`bathroom-showcase ${hot ? "active" : ""}`} aria-label={`${bathroom.name} live bathroom showcase`}>
+            <div className="bathroom-unit">
+              <i className="bathroom-glow" />
+              <i className="bathroom-tank" />
+              <i className="bathroom-pipe" />
+              <i className="bathroom-drop drop-1" />
+              <i className="bathroom-drop drop-2" />
+              <i className="bathroom-drop drop-3" />
             </div>
-            <div className="geyser-heat">
+            <div className="bathroom-heat">
               <span />
               <span />
               <span />
@@ -160,12 +160,12 @@ export function Timeline({ slots, now, ctx }) {
   );
 }
 
-export function SlotRow({ slot, ctx, geyser, busy, limitReached, onBook, onWaitlist, onCancel, onCheckIn, onCalendar, onCopy }) {
+export function SlotRow({ slot, ctx, bathroom, busy, limitReached, onBook, onWaitlist, onCancel, onCheckIn, onCalendar, onCopy }) {
   const info = describeSlot(slot, ctx);
   const { now } = ctx;
   const canCheckIn = slot.status === "booked" && info.mine && info.started && info.deadline && !info.expired;
   const isBusy = busy === slot.id;
-  const waitCount = slot.waitlist?.length || 0;
+  const waitCount = slot.waitlistCount || 0;
   let timing = null;
   if (!info.started && !info.passive) timing = `Starts in ${relativeTime(info.start - now)}`;
   else if (info.mine && slot.status === "booked" && info.started && !info.expired) timing = `Check-in closes in ${formatCountdown(info.deadline - now)}`;
@@ -191,7 +191,7 @@ export function SlotRow({ slot, ctx, geyser, busy, limitReached, onBook, onWaitl
             <button className="btn primary sm" disabled={!canCheckIn || isBusy} onClick={() => onCheckIn(slot)}>
               {canCheckIn ? "Check in now" : info.expired ? "Check-in expired" : `Opens ${formatTime(slot.startAt)}`}
             </button>
-            <button className="btn sm" onClick={() => onCalendar(slot, geyser)} aria-label="Add to calendar" title="Add to calendar"><CalendarPlus size={15} /></button>
+            <button className="btn sm" onClick={() => onCalendar(slot, bathroom)} aria-label="Add to calendar" title="Add to calendar"><CalendarPlus size={15} /></button>
             {!info.started && <button className="btn danger sm" disabled={isBusy} onClick={() => onCancel(slot)}>Cancel</button>}
           </>
         ) : info.mine && slot.status === "checked_in" ? (

@@ -17,7 +17,7 @@ class BookingRulesTests(unittest.TestCase):
         self.now = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
         self.slot = {
             "id": "slot-1",
-            "geyserId": "wing-a",
+            "bathroomId": "bathroom-a",
             "startAt": (self.now + timedelta(minutes=10)).isoformat(),
             "endAt": (self.now + timedelta(minutes=30)).isoformat(),
             "status": "available",
@@ -45,10 +45,10 @@ class BookingRulesTests(unittest.TestCase):
 
         self.assertEqual(error.exception.status_code, 409)
 
-    def test_booking_respects_reheating_gap_for_the_same_geyser(self):
+    def test_booking_respects_reheating_gap_for_the_same_bathroom(self):
         previous = {
             "id": "previous",
-            "geyserId": "wing-a",
+            "bathroomId": "bathroom-a",
             "startAt": (self.now + timedelta(minutes=-3)).isoformat(),
             "endAt": (self.now + timedelta(minutes=9)).isoformat(),
             "status": "booked",
@@ -64,7 +64,7 @@ class BookingRulesTests(unittest.TestCase):
         now = datetime(2026, 12, 17, 5, 1, tzinfo=timezone(timedelta(hours=5, minutes=30)))
         previous = {
             "id": "previous",
-            "geyserId": "wing-a",
+            "bathroomId": "bathroom-a",
             "startAt": (now - timedelta(minutes=1)).isoformat(),
             "endAt": (now + timedelta(minutes=19)).isoformat(),
             "status": "booked",
@@ -80,7 +80,7 @@ class BookingRulesTests(unittest.TestCase):
     def test_booking_rejects_reheating_gap_before_a_later_reservation(self):
         following = {
             "id": "following",
-            "geyserId": "wing-a",
+            "bathroomId": "bathroom-a",
             "startAt": (self.now + timedelta(minutes=31)).isoformat(),
             "endAt": (self.now + timedelta(minutes=51)).isoformat(),
             "status": "booked",
@@ -119,7 +119,7 @@ class BookingRulesTests(unittest.TestCase):
             slots.append(
                 {
                     "id": f"slot-{index}",
-                    "geyserId": f"wing-{index}",
+                    "bathroomId": f"bathroom-{index}",
                     "startAt": start.isoformat(),
                     "endAt": (start + timedelta(minutes=20)).isoformat(),
                     "status": "available",
@@ -308,10 +308,10 @@ class BookingRulesTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(self.slot["status"], "missed")
 
-    def test_reheating_gap_is_independent_per_geyser(self):
+    def test_reheating_gap_is_independent_per_bathroom(self):
         previous = {
             "id": "previous",
-            "geyserId": "wing-b",
+            "bathroomId": "bathroom-b",
             "startAt": (self.now + timedelta(minutes=0)).isoformat(),
             "endAt": (self.now + timedelta(minutes=7)).isoformat(),
             "status": "booked",
@@ -394,7 +394,7 @@ class BookingRulesTests(unittest.TestCase):
     def test_invalid_slot_payload_is_rejected_by_handler(self):
         app._SERVER_SLOTS = None
         event = {
-            "body": '{"slots": [{"id": "", "geyserId": "wing-a"}], "slotId": "slot-1"}',
+            "body": '{"slots": [{"id": "", "bathroomId": "bathroom-a"}], "slotId": "slot-1"}',
             "path": "/api/book",
             "isBase64Encoded": False,
         }
@@ -518,8 +518,8 @@ class PlatformFeatureTests(unittest.TestCase):
             start = now + timedelta(minutes=10 + index * 22)
             self.slots.append(
                 {
-                    "id": f"wing-a-{index}",
-                    "geyserId": "wing-a",
+                    "id": f"bathroom-a-{index}",
+                    "bathroomId": "bathroom-a",
                     "startAt": start.isoformat(),
                     "endAt": (start + timedelta(minutes=20)).isoformat(),
                     "status": "available",
@@ -551,7 +551,10 @@ class PlatformFeatureTests(unittest.TestCase):
     def test_responses_carry_cors_headers_and_options_succeeds(self):
         response = app.handler({"path": "/api/book", "httpMethod": "OPTIONS"}, None)
         self.assertEqual(response["statusCode"], 200)
-        self.assertEqual(response["headers"]["Access-Control-Allow-Origin"], "*")
+        self.assertEqual(
+            response["headers"]["Access-Control-Allow-Origin"],
+            "http://localhost:5173",
+        )
 
     def test_seed_books_other_residents_without_leaking_their_codes(self):
         status, payload, _ = self.call("seed")
@@ -591,13 +594,13 @@ class PlatformFeatureTests(unittest.TestCase):
 
         os.environ["THERMOSYNC_TABLE"] = "fake"
         app._TABLE = FakeTable()
-        status, _, _ = self.call("book", slotId="wing-a-3")
+        status, _, _ = self.call("book", slotId="bathroom-a-3")
         self.assertEqual(status, 200)
         self.assertEqual(store["state"]["rev"], 1)
 
         # A cold Lambda instance must see the reservation made by another instance.
         app._SERVER_SLOTS = None
-        status, payload, _ = self.call("book", slotId="wing-a-3", studentId="other")
+        status, payload, _ = self.call("book", slotId="bathroom-a-3", studentId="other")
         self.assertEqual(status, 409)
 
 

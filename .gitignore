@@ -120,6 +120,7 @@ dist
 # Local development data and secrets
 .env.*
 !.env.example
+backend/.data/
 
 # FuseBox cache
 .fusebox/

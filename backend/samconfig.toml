@@ -19,4 +19,4 @@ warm_containers = "EAGER"
 capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
 resolve_s3 = true
-parameter_overrides = "StageName=prod PersistState=true DemoTools=false"
+parameter_overrides = "StageName=prod DemoTools=false"

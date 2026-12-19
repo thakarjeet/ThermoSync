@@ -1,7 +1,7 @@
 import { CalendarDays, CalendarPlus, Clock3, Droplets, Hourglass, Sparkles, Target, Ticket, Trash2, UserRound, Users } from "lucide-react";
 import {
   CHECK_IN_GRACE_MINUTES, MAX_BOOKINGS_PER_DAY, WAITLIST_CHECK_IN_MINUTES, REHEAT_COOLDOWN_MINUTES_VALUE,
-  dailyBookingCount, demandByHour, formatCountdown, formatTime, geyserStats, isOwned, localDateKey, quietestSlot, relativeTime, waitlistPosition
+  dailyBookingCount, demandByHour, formatCountdown, formatTime, bathroomStats, isOwned, localDateKey, quietestSlot, relativeTime, waitlistPosition
 } from "../engine.js";
 import { Pin } from "./BookView.jsx";
 
@@ -16,8 +16,8 @@ function Empty({ Icon, title, text, action }) {
   );
 }
 
-export function Reservations({ slots, ownedBookings, residentId, now, geysers, busy, onCancel, onCheckIn, onCalendar, onCopy, onBook }) {
-  const gname = (id) => geysers.find((g) => g.id === id);
+export function Reservations({ slots, ownedBookings, residentId, now, bathrooms, busy, onCancel, onCheckIn, onCalendar, onCopy, onBook }) {
+  const gname = (id) => bathrooms.find((g) => g.id === id);
   const sorted = [...slots].sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
   const active = sorted.filter((s) => isOwned(s, ownedBookings) && new Date(s.endAt) > now);
   const waiting = sorted.filter((s) => waitlistPosition(s, residentId) >= 0 && s.status === "booked" && new Date(s.endAt) > now);
@@ -34,7 +34,7 @@ export function Reservations({ slots, ownedBookings, residentId, now, geysers, b
           <div className="card-head"><div><p className="eyebrow">Active</p><h2 className="h2">Upcoming and in progress</h2></div></div>
           <div className="res-grid">
             {active.map((s) => {
-              const g = gname(s.geyserId);
+              const g = gname(s.bathroomId);
               const start = new Date(s.startAt).getTime();
               const started = start <= now;
               const deadline = new Date(s.checkInDeadline).getTime();
@@ -68,7 +68,7 @@ export function Reservations({ slots, ownedBookings, residentId, now, geysers, b
           <div className="res-grid">
             {waiting.map((s) => (
               <article key={s.id} className="card res-card">
-                <div className="row" style={{ justifyContent: "space-between" }}><span className="chip mine">{gname(s.geyserId)?.name}</span><span className="chip ember">Position #{waitlistPosition(s, residentId) + 1}</span></div>
+                <div className="row" style={{ justifyContent: "space-between" }}><span className="chip mine">{gname(s.bathroomId)?.name}</span><span className="chip ember">Position #{waitlistPosition(s, residentId) + 1}</span></div>
                 <div className="big">{formatTime(s.startAt)}</div>
                 <p className="sub" style={{ margin: 0 }}>If the holder misses the {CHECK_IN_GRACE_MINUTES}-minute check-in you get a {WAITLIST_CHECK_IN_MINUTES}-minute offer automatically.</p>
               </article>
@@ -82,7 +82,7 @@ export function Reservations({ slots, ownedBookings, residentId, now, geysers, b
           <div className="res-grid">
             {past.map((s) => (
               <article key={s.id} className="card res-card" style={{ opacity: .75 }}>
-                <div className="row" style={{ justifyContent: "space-between" }}><span className="chip">{gname(s.geyserId)?.name}</span><span className={`chip ${s.status === "missed" ? "danger" : "free"}`}>{s.status === "missed" ? "Missed" : "Completed"}</span></div>
+                <div className="row" style={{ justifyContent: "space-between" }}><span className="chip">{gname(s.bathroomId)?.name}</span><span className={`chip ${s.status === "missed" ? "danger" : "free"}`}>{s.status === "missed" ? "Missed" : "Completed"}</span></div>
                 <div className="big">{formatTime(s.startAt)}</div>
               </article>
             ))}
@@ -93,9 +93,9 @@ export function Reservations({ slots, ownedBookings, residentId, now, geysers, b
   );
 }
 
-export function Insights({ slots, geysers, selected, now, health, residentId, ownedBookings, personalActivity = [] }) {
-  const g = geysers.find((x) => x.id === selected);
-  const stats = geyserStats(slots, selected, now);
+export function Insights({ slots, bathrooms, selected, now, health, residentId, ownedBookings, personalActivity = [] }) {
+  const g = bathrooms.find((x) => x.id === selected);
+  const stats = bathroomStats(slots, selected, now);
   const hours = demandByHour(slots, selected);
   const smart = quietestSlot(slots, selected, now, 24 * 3600000);
   const nowHour = new Date(now).getHours();
@@ -208,7 +208,7 @@ export function Insights({ slots, geysers, selected, now, health, residentId, ow
         {smart && (
           <div className="personal-recommendation">
             <Target size={16} />
-            <span><b>Best next choice:</b> {formatTime(smart.slot.startAt)} on {geysers.find((x) => x.id === smart.slot.geyserId)?.name} — this is the quietest nearby option.</span>
+            <span><b>Best next choice:</b> {formatTime(smart.slot.startAt)} on {bathrooms.find((x) => x.id === smart.slot.bathroomId)?.name} — this is the quietest nearby option.</span>
           </div>
         )}
         <div className="personal-analysis-grid">
@@ -266,10 +266,10 @@ export function Insights({ slots, geysers, selected, now, health, residentId, ow
       </section>
       <div className="two">
         <section className="card">
-          <div className="card-head"><div><p className="eyebrow">Compare</p><h2 className="h2">Geyser utilisation</h2></div></div>
+          <div className="card-head"><div><p className="eyebrow">Compare</p><h2 className="h2">Bathroom utilisation</h2></div></div>
           <div style={{ display: "grid", gap: 16 }}>
-            {geysers.map((x) => {
-              const st = geyserStats(slots, x.id, now);
+            {bathrooms.map((x) => {
+              const st = bathroomStats(slots, x.id, now);
               return (
                 <div key={x.id} style={{ display: "grid", gap: 6 }}>
                   <div className="quota-row"><span>{x.name}</span><b style={{ fontSize: 15 }}>{st.utilisation}%</b></div>
@@ -324,7 +324,7 @@ export function DemoLab({ health, online, busy, onSeed, onReset }) {
         <p className="eyebrow">3-minute demo script</p>
         <h2 className="h2" style={{ marginBottom: 14 }}>Show every feature in order</h2>
         <ol className="steps">
-          <li><span><b>Problem.</b> One hot-water geyser, forty residents, a freezing queue. Show the live status ring and the day-at-a-glance timeline.</span></li>
+          <li><span><b>Problem.</b> One hot-water bathroom, forty residents, a freezing queue. Show the live status ring and the day-at-a-glance timeline.</span></li>
           <li><span><b>Smart pick.</b> Hit “Simulate a busy evening”, then reserve the quietest slot — note the PIN and daily quota in the sidebar.</span></li>
           <li><span><b>Fairness.</b> Try a third booking (blocked), then join the waitlist on a reserved session.</span></li>
           <li><span><b>Check-in.</b> Open My reservations, enter the PIN when the session starts, add it to your calendar.</span></li>

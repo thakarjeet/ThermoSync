@@ -5,8 +5,15 @@ import secrets
 import threading
 from datetime import datetime, timedelta
 
+if __package__:
+    from .store import create_store
+    from .v3_api import handler as _v3_handler
+else:
+    from store import create_store
+    from v3_api import handler as _v3_handler
 
-VERSION = "2.2.0"
+
+VERSION = "3.0.0"
 CHECK_IN_GRACE_MINUTES = 3
 WAITLIST_CHECK_IN_MINUTES = 2
 MAX_BOOKINGS_PER_DAY = 2
@@ -14,6 +21,8 @@ DEFAULT_REHEAT_GAP_MINUTES = 2
 _STATE_LOCK = threading.RLock()
 _SERVER_SLOTS = None
 _TABLE = None
+_API_STORE = None
+_API_STORE_CONFIG = None
 _ALLOWED_SLOT_STATUSES = {
     "available",
     "booked",
@@ -220,8 +229,8 @@ def _validate_slot_request(slot, slot_id):
         raise ApiError(400, "A slot ID is required.")
     if not isinstance(slot, dict):
         raise ApiError(400, "The requested slot is invalid.")
-    if not isinstance(slot.get("geyserId"), str) or not slot["geyserId"].strip():
-        raise ApiError(400, "A geyser ID is required.")
+    if not isinstance(slot.get("bathroomId"), str) or not slot["bathroomId"].strip():
+        raise ApiError(400, "A bathroom ID is required.")
     start = _parse_time(slot.get("startAt"))
     end = _parse_time(slot.get("endAt"))
     if end <= start:
@@ -264,7 +273,7 @@ def _book(slots, slot_id, now, student_id=None, reheating_gap_minutes=None):
         if end <= start:
             raise ApiError(400, "A slot end time must be after its start time.")
 
-        geyser_id = slot.get("geyserId")
+        bathroom_id = slot.get("bathroomId")
         session_date = start.date()
         if _daily_booking_count(slots, student_id, session_date) >= MAX_BOOKINGS_PER_DAY:
             raise ApiError(409, "You have reached the limit of two sessions for this day.")
@@ -274,7 +283,7 @@ def _book(slots, slot_id, now, student_id=None, reheating_gap_minutes=None):
             else _reheat_gap_minutes()
         )
         for other in slots:
-            if other.get("id") == slot_id or other.get("geyserId") != geyser_id:
+            if other.get("id") == slot_id or other.get("bathroomId") != bathroom_id:
                 continue
             if other.get("status") not in ("booked", "checked_in"):
                 continue
@@ -430,7 +439,9 @@ def _table():
 def _load_state(table):
     """Load the shared schedule from DynamoDB and return its revision (0 if empty)."""
     global _SERVER_SLOTS
-    item = table.get_item(Key={"pk": "state"}, ConsistentRead=True).get("Item")
+    item = table.get_item(
+        Key={"pk": "state", "sk": "STATE"}, ConsistentRead=True
+    ).get("Item")
     if not item:
         _SERVER_SLOTS = None
         return 0
@@ -441,7 +452,12 @@ def _load_state(table):
 def _save_state(table, slots, revision):
     try:
         table.put_item(
-            Item={"pk": "state", "rev": revision + 1, "slots": json.dumps(slots)},
+            Item={
+                "pk": "state",
+                "sk": "STATE",
+                "rev": revision + 1,
+                "slots": json.dumps(slots),
+            },
             ConditionExpression="attribute_not_exists(pk) OR rev = :r",
             ExpressionAttributeValues={":r": revision},
         )
@@ -454,7 +470,7 @@ def _save_state(table, slots, revision):
 def _fresh_slot(slot):
     return {
         "id": slot["id"],
-        "geyserId": slot["geyserId"],
+        "bathroomId": slot["bathroomId"],
         "startAt": slot["startAt"],
         "endAt": slot["endAt"],
         "status": "available",
@@ -478,12 +494,12 @@ def _reset(slots):
 def _seed(slots, now, count=10):
     """Reserve a spread of upcoming sessions for synthetic residents (demo only)."""
     pool = []
-    for geyser_id in sorted({slot.get("geyserId") for slot in slots}):
+    for bathroom_id in sorted({slot.get("bathroomId") for slot in slots}):
         upcoming = sorted(
             (
                 slot
                 for slot in slots
-                if slot.get("geyserId") == geyser_id
+                if slot.get("bathroomId") == bathroom_id
                 and slot.get("status") == "available"
                 and _parse_time(slot["startAt"]) > now
             ),
@@ -509,11 +525,13 @@ def _seed(slots, now, count=10):
 
 
 def _health():
+    now = _now().isoformat()
     return {
         "status": "ok",
         "service": "thermosync-api",
         "version": VERSION,
-        "time": _now().isoformat(),
+        "time": now,
+        "serverTime": now,
         "persistence": "dynamodb" if os.getenv("THERMOSYNC_TABLE", "").strip() else "memory",
         "demoTools": _demo_tools_enabled(),
         "rules": {
@@ -523,6 +541,26 @@ def _health():
             "maxBookingsPerDay": MAX_BOOKINGS_PER_DAY,
         },
     }
+
+
+def _configured_store():
+    global _API_STORE, _API_STORE_CONFIG
+    config = (
+        os.getenv("THERMOSYNC_STORE", "memory"),
+        os.getenv("THERMOSYNC_FILE_STORE", ""),
+        os.getenv("THERMOSYNC_TABLE", ""),
+        os.getenv("DYNAMODB_ENDPOINT", ""),
+        os.getenv("AWS_REGION", ""),
+    )
+    if _API_STORE is None or config != _API_STORE_CONFIG:
+        _API_STORE = create_store(
+            mode=config[0],
+            file_path=config[1] or None,
+            table_name=config[2] or None,
+            endpoint_url=config[3] or None,
+        )
+        _API_STORE_CONFIG = config
+    return _API_STORE
 
 
 def _dispatch(action, data, event, slots, now):
@@ -549,6 +587,20 @@ def _dispatch(action, data, event, slots, now):
 
 def handler(event, _context):
     try:
+        path = (event.get("path") or "").rstrip("/")
+        if path in (
+            "/api/status",
+            "/api/colleges",
+            "/api/users",
+            "/api/me",
+            "/api/me/stats",
+            "/api/me/reservations",
+        ) or path.startswith(
+            ("/api/colleges/", "/api/hostels/", "/api/org/", "/api/bathrooms/", "/api/areas/")
+        ):
+            result = _v3_handler(event, _configured_store())
+            if result is not None:
+                return result
         action = (event.get("path") or "").rstrip("/").split("/")[-1]
         if event.get("httpMethod") == "OPTIONS":
             return _response(200, {})
@@ -594,8 +646,10 @@ def _response(status_code, payload):
         "statusCode": status_code,
         "headers": {
             "Content-Type": "application/json",
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Headers": "Content-Type,Authorization",
+            "Access-Control-Allow-Origin": os.getenv(
+                "THERMOSYNC_ALLOWED_ORIGIN", "http://localhost:5173"
+            ),
+            "Access-Control-Allow-Headers": "Content-Type,Authorization,If-None-Match",
             "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
         },
         "body": json.dumps(payload),

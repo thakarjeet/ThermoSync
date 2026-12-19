@@ -1,1 +1,1 @@
-# Uses only the Python standard library.
+tzdata>=2024.1

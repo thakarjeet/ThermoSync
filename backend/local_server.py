@@ -5,20 +5,32 @@ behaves identically. Use SAM (see README) for the real thing; this is for
 machines where Docker is unavailable.
 """
 import sys
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
-sys.path.insert(0, str(Path(__file__).parent / "src"))
-import app  # noqa: E402
+repository_root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(repository_root))
+os.environ.setdefault("THERMOSYNC_STORE", "file")
+os.environ.setdefault(
+    "THERMOSYNC_FILE_STORE",
+    str(Path(__file__).resolve().parent / ".data" / "store.json"),
+)
+import backend.src.app as app  # noqa: E402
 
 
 class Handler(BaseHTTPRequestHandler):
     def _run(self, method):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode() if length else None
+        url = urlsplit(self.path)
         event = {
             "httpMethod": method,
-            "path": self.path.split("?")[0],
+            "path": url.path,
+            "queryStringParameters": {
+                key: values[-1] for key, values in parse_qs(url.query).items()
+            },
             "body": body,
             "isBase64Encoded": False,
         }

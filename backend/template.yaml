@@ -7,42 +7,74 @@ Parameters:
     Type: Number
     Default: 2
     MinValue: 0
-    Description: Required cooldown interval between sessions for each geyser.
+    Description: Required cooldown interval between sessions for each bathroom.
   StageName:
     Type: String
     Default: local
     Description: API stage. Use "prod" when deploying.
-  PersistState:
+  AuthSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Default: "local-development-only-secret-change-before-deploy"
+    Description: At least 32 characters. Replace the local-only default before deployment.
+  AllowedOrigin:
+    Type: String
+    Default: "http://localhost:5173"
+    Description: Exact browser origin allowed to call the API.
+  DemoTools:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
-    Description: Create a DynamoDB table so state is shared across Lambda instances (needed once deployed).
-  DemoTools:
-    Type: String
-    Default: "true"
-    AllowedValues: ["true", "false"]
     Description: Enable the /seed and /reset demo endpoints. Set to false for a real deployment.
 
-Conditions:
-  UsePersistence: !Equals [!Ref PersistState, "true"]
+Rules:
+  ProductionRequiresConfiguredSecrets:
+    RuleCondition: !Equals [!Ref StageName, "prod"]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref AuthSecret, "local-development-only-secret-change-before-deploy"]]
+        AssertDescription: Set a unique AuthSecret before deploying to production.
+      - Assert: !Not [!Equals [!Ref AllowedOrigin, "http://localhost:5173"]]
+        AssertDescription: Set the production frontend origin before deploying.
 
 Globals:
   Function:
-    Timeout: 10
-    MemorySize: 256
+    Timeout: 15
+    MemorySize: 512
 
 Resources:
   StateTable:
     Type: AWS::DynamoDB::Table
-    Condition: UsePersistence
     Properties:
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: pk
           AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+        - AttributeName: gsi1pk
+          AttributeType: S
+        - AttributeName: gsi1sk
+          AttributeType: S
       KeySchema:
         - AttributeName: pk
           KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: gsi1
+          KeySchema:
+            - AttributeName: gsi1pk
+              KeyType: HASH
+            - AttributeName: gsi1sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
 
   ThermoSyncApi:
     Type: AWS::Serverless::Api
@@ -50,14 +82,22 @@ Resources:
       StageName: !Ref StageName
       EndpointConfiguration: REGIONAL
       Cors:
-        AllowMethods: "'GET,POST,OPTIONS'"
-        AllowHeaders: "'Content-Type,Authorization'"
-        AllowOrigin: "'*'"
+        AllowMethods: "'GET,POST,PUT,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization,If-None-Match'"
+        AllowOrigin: !Sub "'${AllowedOrigin}'"
       MethodSettings:
         - ResourcePath: "/*"
           HttpMethod: "*"
           ThrottlingBurstLimit: 50
           ThrottlingRateLimit: 25
+        - ResourcePath: "/api/org/login"
+          HttpMethod: POST
+          ThrottlingBurstLimit: 3
+          ThrottlingRateLimit: 1
+        - ResourcePath: "/api/org/signup"
+          HttpMethod: POST
+          ThrottlingBurstLimit: 3
+          ThrottlingRateLimit: 1
 
   BookingFunction:
     Type: AWS::Serverless::Function
@@ -70,13 +110,13 @@ Resources:
         Variables:
           THERMOSYNC_REHEATING_GAP_MINUTES: !Ref ReheatingGapMinutes
           THERMOSYNC_DEMO_TOOLS: !Ref DemoTools
-          THERMOSYNC_TABLE: !If [UsePersistence, !Ref StateTable, ""]
+          THERMOSYNC_STORE: dynamodb
+          THERMOSYNC_TABLE: !Ref StateTable
+          THERMOSYNC_AUTH_SECRET: !Ref AuthSecret
+          THERMOSYNC_ALLOWED_ORIGIN: !Ref AllowedOrigin
       Policies:
-        - !If
-          - UsePersistence
-          - DynamoDBCrudPolicy:
-              TableName: !Ref StateTable
-          - !Ref AWS::NoValue
+        - DynamoDBCrudPolicy:
+            TableName: !Ref StateTable
       Events:
         Api:
           Type: Api
@@ -84,12 +124,23 @@ Resources:
             RestApiId: !Ref ThermoSyncApi
             Path: /api/{proxy+}
             Method: ANY
+        OrganizerLogin:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ThermoSyncApi
+            Path: /api/org/login
+            Method: POST
+        OrganizerSignup:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ThermoSyncApi
+            Path: /api/org/signup
+            Method: POST
 
 Outputs:
   ApiUrl:
     Description: Base URL for the ThermoSync API (set VITE_API_BASE to this value + no trailing slash).
     Value: !Sub "https://${ThermoSyncApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
   PersistenceTable:
-    Condition: UsePersistence
-    Description: DynamoDB table holding the shared schedule.
+    Description: DynamoDB table holding colleges, hostels, users, and bathroom schedules.
     Value: !Ref StateTable

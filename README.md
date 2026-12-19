@@ -5,12 +5,12 @@ Reserve hostel hot-water sessions instead of queueing in the cold. A React + Vit
 ## What's in v2.2
 
 **App**
-- Full app shell with a collapsible sidebar (icon rail with tooltips, mobile drawer, geyser switcher with live status dots, nav badges, daily-quota meter, API connection status, light/dark theme). Collapse state, theme and view survive reloads; views are deep-linkable (`#reservations`).
-- **Live status** ring per geyser with a real-time countdown, plus a **Smart pick** (quietest session in the next 4 hours) and **Next open** one-click reserve.
+- Full app shell with a collapsible sidebar (icon rail with tooltips, mobile drawer, bathroom switcher with live status dots, nav badges, daily-quota meter, API connection status, light/dark theme). Collapse state, theme and view survive reloads; views are deep-linkable (`#reservations`).
+- **Live status** ring per bathroom with a real-time countdown, plus a **Smart pick** (quietest session in the next 4 hours) and **Next open** one-click reserve.
 - **Day at a glance** timeline of every session (open / yours / reserved / live) with quiet hours and a "now" marker.
 - Reserve, waitlist (also during the 3-minute grace), PIN check-in, cancel, **add to calendar (.ics)**, copy PIN, toasts.
 - **My reservations**: active, waitlist position and history.
-- **Insights**: demand-by-hour chart, utilisation, no-show rate, geyser comparison, rules read live from the API.
+- **Insights**: demand-by-hour chart, utilisation, no-show rate, bathroom comparison, rules read live from the API.
 - **Demo lab**: one-click "simulate a busy evening" and reset (served by the Lambda), backend health, and a 3-minute demo script.
 
 **Backend (Lambda on SAM)**
@@ -53,7 +53,7 @@ Template parameters: `ReheatingGapMinutes`, `StageName`, `PersistState`, `DemoTo
 
 ```bash
 npm test                                           # JS schedule tests + backend tests
-python -m unittest discover -s backend/tests -t .  # backend only (29 tests)
+python -m unittest discover -s backend/tests -t .  # backend only (32 tests)
 node --test src/schedule.test.js                   # schedule only
 ```
 
@@ -66,8 +66,15 @@ node --test src/schedule.test.js                   # schedule only
 | `src/components/` | `Sidebar`, `BookView`, `Views` (reservations / insights / demo lab), `Dialogs` |
 | `src/styles.css` | Design tokens (dark + light) and all component styles |
 | `backend/src/app.py` | Lambda handler |
+| `backend/src/scheduling.py` | Canonical hostel-timezone bathroom schedule and cleaning breaks |
 | `backend/template.yaml`, `backend/samconfig.toml` | SAM template and defaults |
 | `backend/local_server.py` | Docker-free stand-in for `sam local start-api` |
+
+## Decisions
+
+- Slot dates, quiet hours, and cleaning-break targets use the hostel's IANA time zone; API timestamps remain UTC.
+- Slot IDs use the bathroom ID and hostel-local date/time, so refreshing a day's schedule does not change its identifiers.
+- Cleaning starts at the end of the generated session nearest each target (10:00 and 15:00 local time); equal-distance ties choose the earlier session.
 
 ## Demo checklist
 
