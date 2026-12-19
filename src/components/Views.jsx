@@ -1,7 +1,7 @@
-import { CalendarPlus, Clock3, Droplets, Hourglass, Sparkles, Target, Ticket, Trash2, UserRound, Users } from "lucide-react";
+import { CalendarDays, CalendarPlus, Clock3, Droplets, Hourglass, Sparkles, Target, Ticket, Trash2, UserRound, Users } from "lucide-react";
 import {
   CHECK_IN_GRACE_MINUTES, MAX_BOOKINGS_PER_DAY, WAITLIST_CHECK_IN_MINUTES, REHEAT_COOLDOWN_MINUTES_VALUE,
-  dailyBookingCount, demandByHour, formatCountdown, formatTime, geyserStats, isOwned, quietestSlot, relativeTime, waitlistPosition
+  dailyBookingCount, demandByHour, formatCountdown, formatTime, geyserStats, isOwned, localDateKey, quietestSlot, relativeTime, waitlistPosition
 } from "../engine.js";
 import { Pin } from "./BookView.jsx";
 
@@ -93,7 +93,7 @@ export function Reservations({ slots, ownedBookings, residentId, now, geysers, b
   );
 }
 
-export function Insights({ slots, geysers, selected, now, health, residentId, ownedBookings }) {
+export function Insights({ slots, geysers, selected, now, health, residentId, ownedBookings, personalActivity = [] }) {
   const g = geysers.find((x) => x.id === selected);
   const stats = geyserStats(slots, selected, now);
   const hours = demandByHour(slots, selected);
@@ -127,6 +127,48 @@ export function Insights({ slots, geysers, selected, now, health, residentId, ow
     : nextPersonal
       ? `Your next ${personalWaiting.includes(nextPersonal) ? "waitlist offer" : "session"} is at ${formatTime(nextPersonal.startAt)}.`
       : "No reservations yet. A smart pick is ready when you are.";
+  const todayKey = localDateKey(new Date(now));
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayKey = localDateKey(yesterday);
+  const yesterdayActivity = personalActivity.filter((entry) => entry.sessionDate === yesterdayKey);
+  const todayActivity = personalActivity.filter((entry) => entry.sessionDate === todayKey);
+  const allActivity = personalActivity.length ? personalActivity : todayActivity;
+  const hourlyBookings = new Map();
+  const sessionHourlyBookings = new Map();
+  for (const entry of allActivity) {
+    if (!entry.bookedAt) continue;
+    const bookingHour = new Date(entry.bookedAt).getHours();
+    hourlyBookings.set(bookingHour, (hourlyBookings.get(bookingHour) || 0) + 1);
+    if (entry.slotStartAt) {
+      const sessionHour = new Date(entry.slotStartAt).getHours();
+      sessionHourlyBookings.set(sessionHour, (sessionHourlyBookings.get(sessionHour) || 0) + 1);
+    }
+  }
+  const topHour = (map) => [...map.entries()].sort((a, b) =>
+    b[1] - a[1] || Math.abs(a[0] - 12) - Math.abs(b[0] - 12)
+  )[0];
+  const preferredBooking = topHour(hourlyBookings);
+  const preferredSession = topHour(sessionHourlyBookings);
+  const formatHour = (hour) => {
+    const date = new Date(now);
+    date.setHours(hour, 0, 0, 0);
+    return formatTime(date);
+  };
+  const yesterdayLabel = yesterday.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const previousDayCompleted = yesterdayActivity.filter((entry) =>
+    slots.some((slot) =>
+      slot.startAt === entry.slotStartAt &&
+      slot.status === "completed"
+    )
+  ).length;
+  const previousDayMissed = yesterdayActivity.filter((entry) =>
+    slots.some((slot) =>
+      slot.startAt === entry.slotStartAt &&
+      slot.status === "missed"
+    )
+  ).length;
+  const previousDayCount = yesterdayActivity.length;
   return (
     <>
       <section className="card personal-insights" aria-labelledby="personal-insights-title">
@@ -169,6 +211,32 @@ export function Insights({ slots, geysers, selected, now, health, residentId, ow
             <span><b>Best next choice:</b> {formatTime(smart.slot.startAt)} on {geysers.find((x) => x.id === smart.slot.geyserId)?.name} — this is the quietest nearby option.</span>
           </div>
         )}
+        <div className="personal-analysis-grid">
+          <article className="personal-analysis-card">
+            <div className="analysis-icon"><CalendarDays size={17} /></div>
+            <div>
+              <small>Previous day · {yesterdayLabel}</small>
+              <h3>{previousDayCount ? `${previousDayCount} session${previousDayCount === 1 ? "" : "s"} booked` : "No sessions recorded"}</h3>
+              <p>
+                {previousDayCount
+                  ? `${previousDayCompleted} completed · ${previousDayMissed} missed${previousDayMissed ? " · a check-in reminder can help next time" : " · steady booking history"}`
+                  : "Yesterday’s activity is clear. Start a plan for today."}
+              </p>
+            </div>
+          </article>
+          <article className="personal-analysis-card">
+            <div className="analysis-icon"><Clock3 size={17} /></div>
+            <div>
+              <small>Timing analysis</small>
+              <h3>{preferredBooking ? `You usually book around ${formatHour(preferredBooking[0])}` : "Timing pattern building"}</h3>
+              <p>
+                {preferredSession
+                  ? `Your preferred session time is ${formatHour(preferredSession[0])}, across ${preferredSession[1]} recorded ${preferredSession[1] === 1 ? "booking" : "bookings"}.`
+                  : "Reserve a session to build a personal timing pattern."}
+              </p>
+            </div>
+          </article>
+        </div>
       </section>
       <div className="stats">
         {[

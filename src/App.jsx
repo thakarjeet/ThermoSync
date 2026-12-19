@@ -3,8 +3,8 @@ import { Clock, Menu, RefreshCw, CalendarClock } from "lucide-react";
 import { generateDailySlots, getCleaningBreaks, getUpcomingWindow, UPCOMING_WINDOW_SIZE } from "./schedule.js";
 import {
   GEYSERS, MAX_BOOKINGS_PER_DAY, OWNED_BOOKINGS_KEY, STORAGE_KEY, applyLocalAction, dailyBookingCount,
-  downloadCalendarEvent, fetchHealth, formatDate, formatTime, geyserState, isOwned, loadOwnedBookings,
-  loadResidentId, loadSlots, nextAvailable, postAction, quietestSlot, waitlistPosition
+  PERSONAL_ACTIVITY_KEY, downloadCalendarEvent, fetchHealth, formatDate, formatTime, geyserState, isOwned, loadOwnedBookings,
+  loadPersonalActivity, loadResidentId, loadSlots, mergePersonalActivity, nextAvailable, postAction, quietestSlot, waitlistPosition
 } from "./engine.js";
 import Sidebar from "./components/Sidebar.jsx";
 import { LiveCard, Rules, SlotRow, Timeline } from "./components/BookView.jsx";
@@ -26,6 +26,7 @@ export default function App() {
   const slotsRef = useRef(slots);
   const [residentId] = useState(loadResidentId);
   const [ownedBookings, setOwnedBookings] = useState(loadOwnedBookings);
+  const [personalActivity, setPersonalActivity] = useState(loadPersonalActivity);
   const [selectedGeyser, setSelectedGeyser] = useState(GEYSERS[0].id);
   const [slotFilter, setSlotFilter] = useState("all");
   const [view, setView] = useState(() => {
@@ -56,7 +57,12 @@ export default function App() {
     slotsRef.current = next;
     setSlots(next);
     safeSet(STORAGE_KEY, JSON.stringify(next));
-  }, []);
+    setPersonalActivity((current) => {
+      const nextActivity = mergePersonalActivity(current, next, residentId);
+      safeSet(PERSONAL_ACTIVITY_KEY, JSON.stringify(nextActivity));
+      return nextActivity;
+    });
+  }, [residentId]);
 
   const refreshExpiry = useCallback(async () => {
     const schedule = generateDailySlots(new Date(), GEYSERS, slotsRef.current);
@@ -310,7 +316,7 @@ export default function App() {
               onCopy={copyPin} onBook={() => goView("book")} />
           )}
           {view === "insights" && <Insights slots={slots} geysers={GEYSERS} selected={selectedGeyser} now={clock} health={health}
-            residentId={residentId} ownedBookings={ownedBookings} />}
+            residentId={residentId} ownedBookings={ownedBookings} personalActivity={personalActivity} />}
           {view === "lab" && (
             <DemoLab health={health} online={backendOnline} busy={busySlot === "seed" || busySlot === "reset"}
               onSeed={() => handleAction("seed", { id: null, bookingCode: null })}

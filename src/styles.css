@@ -408,6 +408,12 @@ button:disabled { cursor: not-allowed; }
 .personal-metric b { font: 800 24px var(--font-mono); letter-spacing: -.04em; }
 .personal-recommendation { display: flex; align-items: center; gap: 9px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; color: var(--muted); background: var(--surface); border: 1px solid var(--line); font-size: 12.5px; }
 .personal-recommendation svg { flex: none; color: var(--accent-2); } .personal-recommendation b { color: var(--text); }
+.personal-analysis-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.personal-analysis-card { min-height: 104px; display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.analysis-icon { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); }
+.personal-analysis-card small { color: var(--faint); font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.personal-analysis-card h3 { margin: 4px 0 4px; font: 800 15px var(--font-display); }
+.personal-analysis-card p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
 .meter { height: 7px; border-radius: 6px; background: var(--surface-2); overflow: hidden; } .meter i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .6s; }
 .bars { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 5px; align-items: end; height: 190px; padding-top: 8px; }
 .bar-col { position: relative; height: 100%; display: grid; grid-template-rows: 1fr auto; gap: 6px; justify-items: stretch; }
@@ -424,7 +430,7 @@ button:disabled { cursor: not-allowed; }
 .steps li::before { content: counter(s); flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 8px; background: var(--surface-2); color: var(--accent); font: 700 12px var(--font-mono); }
 .steps b { color: var(--text); }
 @media (max-width: 1023px) { .hero-grid, .two { grid-template-columns: 1fr; } }
-@media (max-width: 1023px) { .personal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .personal-primary { grid-column: 1 / -1; } }
+@media (max-width: 1023px) { .personal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .personal-primary { grid-column: 1 / -1; } .personal-analysis-grid { grid-template-columns: 1fr; } }
 @media (max-width: 640px) {
   .live { grid-template-columns: 1fr; justify-items: center; text-align: center; } .live-meta { justify-items: center; } .facts { justify-content: center; }
   .geyser-showcase { margin-inline: auto; }

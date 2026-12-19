@@ -2,6 +2,7 @@ import { generateDailySlots, REHEAT_COOLDOWN_MINUTES } from "./schedule.js";
 
 export const STORAGE_KEY = "thermosync-slots-v2";
 export const OWNED_BOOKINGS_KEY = "thermosync-my-bookings-v2";
+export const PERSONAL_ACTIVITY_KEY = "thermosync-personal-activity-v1";
 export const RESIDENT_ID_KEY = "thermosync-resident-id-v1";
 const LEGACY_STORAGE_KEY = "thermasync-slots-v2";
 const LEGACY_OWNED_BOOKINGS_KEY = "thermasync-my-bookings-v2";
@@ -52,6 +53,43 @@ export function loadOwnedBookings() {
     console.warn("Could not read saved bookings.", error);
   }
   return {};
+}
+
+export function loadPersonalActivity() {
+  try {
+    const saved = JSON.parse(getMigratedStorageValue(PERSONAL_ACTIVITY_KEY, ""));
+    return Array.isArray(saved) ? saved : [];
+  } catch (error) {
+    console.warn("Could not read personal activity.", error);
+  }
+  return [];
+}
+
+export function mergePersonalActivity(existing, slots, residentId) {
+  const byKey = new Map(
+    existing
+      .filter((entry) => entry && entry.studentId === residentId)
+      .map((entry) => [`${entry.sessionDate}-${entry.bookedAt}-${entry.slotStartAt}`, entry])
+  );
+  for (const slot of slots) {
+    for (const booking of slot.bookingHistory || []) {
+      if (booking.studentId !== residentId) continue;
+      const entry = {
+        studentId: residentId,
+        sessionDate: booking.sessionDate || localDateKey(booking.bookedAt),
+        bookedAt: booking.bookedAt,
+        slotStartAt: slot.startAt,
+        geyserId: slot.geyserId
+      };
+      byKey.set(
+        `${entry.sessionDate}-${entry.bookedAt}-${entry.slotStartAt}`,
+        entry
+      );
+    }
+  }
+  return [...byKey.values()].sort(
+    (a, b) => new Date(a.bookedAt) - new Date(b.bookedAt)
+  );
 }
 
 export function loadResidentId() {
