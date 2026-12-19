@@ -43,7 +43,6 @@ export default function App() {
   const [backendOnline, setBackendOnline] = useState(null);
   const [health, setHealth] = useState(null);
   const [clock, setClock] = useState(Date.now());
-  const [lastUpdated, setLastUpdated] = useState(null);
 
   /* ---------- plumbing ---------- */
   const pushToast = useCallback((kind, text) => {
@@ -71,7 +70,6 @@ export default function App() {
       setBackendOnline(false);
       setHealth(null);
     }
-    setLastUpdated(new Date());
   }, [residentId, saveSlots]);
 
   useEffect(() => {
@@ -113,7 +111,6 @@ export default function App() {
         }
       }
       saveSlots(result.slots);
-      setLastUpdated(new Date());
       const rememberCode = (code2) => setOwnedBookings((cur) => {
         const next = { ...cur, [slot.id]: code2 };
         safeSet(OWNED_BOOKINGS_KEY, JSON.stringify(next));
@@ -197,6 +194,12 @@ export default function App() {
   const smart = quietestSlot(slots, selectedGeyser, clock);
   const nextOpen = nextAvailable(slots, selectedGeyser, clock, smart?.slot.id);
   const quietHours = new Date(clock).getHours() >= 1 && new Date(clock).getHours() < 5;
+  const hour = new Date(clock).getHours();
+  const greeting = hour >= 5 && hour < 12
+    ? "Good morning"
+    : hour >= 12 && hour < 17
+      ? "Good afternoon"
+      : "Good evening";
   const cleaningBreaks = useMemo(
     () => getCleaningBreaks(todaysSlots, selectedGeyser),
     [todaysSlots, selectedGeyser]
@@ -221,7 +224,7 @@ export default function App() {
   }, [cleaningBreaks, clock, todaysSlots]);
 
   const titles = {
-    book: ["Book a session", `${formatDate(new Date(clock))} · ${geyser.name}`],
+    book: [greeting, `Book a session · ${formatDate(new Date(clock))} · ${geyser.name}`],
     reservations: ["My reservations", `${reservationCount} active or queued`],
     insights: ["Insights", `Demand and utilisation · ${geyser.name}`],
     lab: ["Demo lab", "Tools for presenting ThermoSync"]
@@ -252,7 +255,6 @@ export default function App() {
           <div><h1>{titles[view][0]}</h1><p>{titles[view][1]}</p></div>
           <div className="top-spacer" />
           <span className="pill hide-sm"><Clock size={14} /><b className="mono">{formatTime(clock)}</b></span>
-          <span className="pill hide-sm" title="Schedule syncs every 15 seconds">{lastUpdated ? `Synced ${formatTime(lastUpdated)}` : "Syncing…"}</span>
           <button className="icon-btn" onClick={refreshExpiry} aria-label="Refresh schedule" title="Refresh schedule"><RefreshCw size={18} /></button>
         </header>
 
