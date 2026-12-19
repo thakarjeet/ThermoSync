@@ -78,7 +78,9 @@ export default function Sidebar({
             data-tip={theme === "dark" ? "Light theme" : "Dark theme"}>
             {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
           </button>
-          <span className="id" title="Anonymous resident ID for this browser">ID {residentId.slice(0, 8)}</span>
+          <span className="id" title="Anonymous resident ID for this browser" data-tip={`Resident ID: ${residentId.slice(0, 8)}…`}>
+            <small>ID</small><b>{residentId.slice(0, 8)}</b>
+          </span>
         </div>
       </div>
     </aside>
