@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clock, Menu, RefreshCw, CalendarClock } from "lucide-react";
-import { generateDailySlots, getUpcomingWindow, UPCOMING_WINDOW_SIZE } from "./schedule.js";
+import { generateDailySlots, getCleaningBreaks, getUpcomingWindow, UPCOMING_WINDOW_SIZE } from "./schedule.js";
 import {
   GEYSERS, MAX_BOOKINGS_PER_DAY, OWNED_BOOKINGS_KEY, STORAGE_KEY, applyLocalAction, dailyBookingCount,
   downloadCalendarEvent, fetchHealth, formatDate, formatTime, geyserState, isOwned, loadOwnedBookings,
@@ -197,6 +197,28 @@ export default function App() {
   const smart = quietestSlot(slots, selectedGeyser, clock);
   const nextOpen = nextAvailable(slots, selectedGeyser, clock, smart?.slot.id);
   const quietHours = new Date(clock).getHours() >= 1 && new Date(clock).getHours() < 5;
+  const cleaningBreaks = useMemo(
+    () => getCleaningBreaks(todaysSlots, selectedGeyser),
+    [todaysSlots, selectedGeyser]
+  );
+  const cleaningNotice = useMemo(() => {
+    const active = cleaningBreaks.find((breakItem) =>
+      clock >= new Date(breakItem.startAt).getTime() &&
+      clock < new Date(breakItem.endAt).getTime()
+    );
+    const upcoming = cleaningBreaks.find((breakItem) =>
+      clock < new Date(breakItem.startAt).getTime()
+    );
+    const breakItem = active || upcoming;
+    if (!breakItem) return null;
+    const nextSession = todaysSlots
+      .filter((slot) =>
+        slot.status === "available" &&
+        new Date(slot.startAt).getTime() >= new Date(breakItem.endAt).getTime()
+      )
+      .sort((a, b) => new Date(a.startAt) - new Date(b.startAt))[0];
+    return { breakItem, active: Boolean(active), nextSession };
+  }, [cleaningBreaks, clock, todaysSlots]);
 
   const titles = {
     book: ["Book a session", `${formatDate(new Date(clock))} · ${geyser.name}`],
@@ -239,6 +261,17 @@ export default function App() {
             <>
               {quietHours && (
                 <div className="notice-quiet" role="status"><Moon size={18} /><span><b>Quiet hours are active.</b> Sessions pause from 1:00 AM to 5:00 AM and reopen at 5:00 AM.</span></div>
+              )}
+              {cleaningNotice && (
+                <div className={`notice-cleaning ${cleaningNotice.active ? "active" : ""}`} role="status">
+                  <Clock size={18} />
+                  <span>
+                    <b>Cleaning Break !</b>{" "}
+                    {formatTime(cleaningNotice.breakItem.startAt)} – {formatTime(cleaningNotice.breakItem.endAt)}.
+                    {" "}{cleaningNotice.active ? "Washroom cleaning is in progress." : "Washroom cleaning is scheduled."}
+                    {" "}Next available session: <b>{cleaningNotice.nextSession ? formatTime(cleaningNotice.nextSession.startAt) : "No more sessions today"}</b>.
+                  </span>
+                </div>
               )}
               <LiveCard geyser={geyser} state={states[selectedGeyser]} now={clock} smart={smart} nextOpen={nextOpen}
                 onBook={rowProps.onBook} busy={busySlot} limitReached={limitReached} used={used} />

@@ -20,6 +20,7 @@ _ALLOWED_SLOT_STATUSES = {
     "checked_in",
     "missed",
     "completed",
+    "cleaning",
 }
 
 

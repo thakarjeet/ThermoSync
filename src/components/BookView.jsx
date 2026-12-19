@@ -15,6 +15,7 @@ export function describeSlot(slot, { now, residentId, ownedBookings }) {
   const d = { mine, pos, started, start, deadline, expired, passive: false, kind: "booked", label: "Reserved", chip: "ember" };
   const ended = new Date(slot.endAt).getTime() <= now;
   if (slot.status === "missed") return { ...d, passive: true, kind: "missed", label: "Missed", chip: "danger" };
+  if (slot.status === "cleaning") return { ...d, passive: true, kind: "cleaning", label: "Cleaning break", chip: "ember" };
   if (slot.status === "completed" || ended) return { ...d, passive: true, kind: "done", label: "Ended", chip: "" };
   if (started && !mine) {
     const joinable = slot.status === "booked" && !slot.waitlistClosed && !expired;
@@ -37,7 +38,7 @@ export function Pin({ code, onCopy }) {
 
 export function LiveCard({ geyser, state, now, smart, nextOpen, onBook, busy, limitReached, used }) {
   const left = state.until ? state.until - now : 0;
-  const running = state.kind === "in_use" || state.kind === "held" || state.kind === "running";
+  const running = state.kind === "in_use" || state.kind === "held" || state.kind === "running" || state.kind === "cleaning";
   const progress = running
     ? Math.min(1, state.elapsed / state.total)
     : state.kind === "idle" ? 1 - Math.min(1, left / ((SLOT_MINUTES + REHEAT_COOLDOWN_MINUTES_VALUE) * 60000)) : 0;
@@ -46,6 +47,7 @@ export function LiveCard({ geyser, state, now, smart, nextOpen, onBook, busy, li
   const hot = state.kind === "in_use" || state.kind === "held";
   const headline = {
     in_use: "In use right now", held: "Reserved · awaiting check-in", running: "No reservation for this session",
+    cleaning: "Cleaning Break !",
     idle: "Ready for the next session", closed: "Closed for today"
   }[state.kind];
   const reserve = (slot) => (
@@ -111,7 +113,7 @@ export function LiveCard({ geyser, state, now, smart, nextOpen, onBook, busy, li
   );
 }
 
-const SEG_CLASS = { free: "", mine: "mine", booked: "booked", live: "live", done: "done", missed: "missed" };
+const SEG_CLASS = { free: "", mine: "mine", booked: "booked", live: "live", cleaning: "cleaning", done: "done", missed: "missed" };
 
 export function Timeline({ slots, now, ctx }) {
   const dayStart = new Date(now); dayStart.setHours(0, 0, 0, 0);
@@ -192,6 +194,7 @@ export function SlotRow({ slot, ctx, geyser, busy, limitReached, onBook, onWaitl
 export function Rules() {
   const items = [
     [Timer, `${SLOT_MINUTES}-minute sessions`, `A ${REHEAT_COOLDOWN_MINUTES_VALUE}-minute reheat gap keeps every shower hot.`],
+    [Sparkles, "2 cleaning breaks per day", "Washrooms pause near 10 AM and 3 PM, starting at the nearest session end for 30 minutes."],
     [ShieldCheck, `${MAX_BOOKINGS_PER_DAY} sessions per day`, "Fair for everyone; cancelled bookings still count."],
     [Clock, `${CHECK_IN_GRACE_MINUTES}-minute check-in`, `Miss it and the first waitlisted resident gets ${WAITLIST_CHECK_IN_MINUTES} minutes to claim it.`],
     [Moon, "Quiet hours 1–5 AM", "No sessions while the hostel sleeps."]

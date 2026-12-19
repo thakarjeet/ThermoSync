@@ -186,6 +186,7 @@ button:disabled { cursor: not-allowed; }
 .tl-q { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, transparent 0 5px, var(--line) 5px 6px); }
 .tl-seg { position: absolute; top: 6px; bottom: 6px; border-radius: 3px; background: color-mix(in srgb, var(--free) 38%, transparent); min-width: 2px; }
 .tl-seg.mine { background: var(--accent); } .tl-seg.booked { background: var(--ember); } .tl-seg.live { background: var(--hot); }
+.tl-seg.cleaning { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ember) 75%, transparent) 0 4px, color-mix(in srgb, var(--ember) 35%, transparent) 4px 7px); }
 .tl-seg.done { background: var(--faint); opacity: .55; } .tl-seg.missed { background: var(--danger); opacity: .7; }
 .tl-now { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); box-shadow: 0 0 12px var(--text); z-index: 2; }
 .tl-ticks { position: relative; height: 18px; margin-top: 6px; font: 500 10px var(--font-mono); color: var(--faint); }
@@ -210,6 +211,10 @@ button:disabled { cursor: not-allowed; }
 .rule svg { flex: none; color: var(--accent); margin-top: 2px; }
 .notice-quiet { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--text); font-size: 13px; }
 .notice-quiet svg { color: var(--warn); flex: none; }
+.notice-cleaning { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--ember) 42%, transparent); background: linear-gradient(120deg, color-mix(in srgb, var(--ember) 12%, transparent), var(--surface)); color: var(--text); font-size: 13px; }
+.notice-cleaning svg { color: var(--ember); flex: none; }
+.notice-cleaning.active { border-color: color-mix(in srgb, var(--hot) 48%, transparent); background: linear-gradient(120deg, color-mix(in srgb, var(--hot) 14%, transparent), var(--surface)); }
+.notice-cleaning.active svg { color: var(--hot); }
 
 /* ───────── Reservations / Insights / Lab ───────── */
 .res-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }

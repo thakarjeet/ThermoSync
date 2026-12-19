@@ -1,6 +1,80 @@
 export const SLOT_DURATION_MINUTES = 20;
 export const REHEAT_COOLDOWN_MINUTES = 2;
 export const UPCOMING_WINDOW_SIZE = 10;
+export const CLEANING_BREAK_DURATION_MINUTES = 30;
+export const CLEANING_BREAK_TARGETS = [
+  { name: "Morning", minuteOfDay: 10 * 60 },
+  { name: "Afternoon", minuteOfDay: 15 * 60 }
+];
+
+export function getCleaningBreaks(slots, geyserId = null) {
+  const candidates = slots.filter((slot) => !geyserId || slot.geyserId === geyserId);
+  const byBreak = new Map();
+
+  for (const slot of candidates) {
+    if (slot.status !== "cleaning") continue;
+    if (!slot.cleaningBreakStartAt || !slot.cleaningBreakEndAt) continue;
+    const key = `${slot.cleaningBreakStartAt}-${slot.cleaningBreakEndAt}`;
+    if (!byBreak.has(key)) {
+      byBreak.set(key, {
+        startAt: slot.cleaningBreakStartAt,
+        endAt: slot.cleaningBreakEndAt
+      });
+    }
+  }
+
+  return [...byBreak.values()].sort(
+    (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
+  );
+}
+
+function applyCleaningBreaks(slots) {
+  const geyserGroups = new Map();
+  for (const slot of slots) {
+    if (!geyserGroups.has(slot.geyserId)) geyserGroups.set(slot.geyserId, []);
+    geyserGroups.get(slot.geyserId).push(slot);
+  }
+
+  for (const geyserSlots of geyserGroups.values()) {
+    const ordered = [...geyserSlots].sort(
+      (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
+    );
+
+    for (const target of CLEANING_BREAK_TARGETS) {
+      let nearest = null;
+      for (const slot of ordered) {
+        const end = new Date(slot.endAt);
+        const targetTime = new Date(slot.startAt);
+        targetTime.setHours(
+          Math.floor(target.minuteOfDay / 60),
+          target.minuteOfDay % 60,
+          0,
+          0
+        );
+        const distance = Math.abs(end.getTime() - targetTime.getTime());
+        if (!nearest || distance < nearest.distance) {
+          nearest = { end, distance };
+        }
+      }
+
+      if (!nearest) continue;
+      const startAt = nearest.end;
+      const endAt = new Date(
+        startAt.getTime() + CLEANING_BREAK_DURATION_MINUTES * 60 * 1000
+      );
+
+      for (const slot of ordered) {
+        const slotStart = new Date(slot.startAt).getTime();
+        const slotEnd = new Date(slot.endAt).getTime();
+        if (slotStart < endAt.getTime() && slotEnd > startAt.getTime()) {
+          slot.status = "cleaning";
+          slot.cleaningBreakStartAt = startAt.toISOString();
+          slot.cleaningBreakEndAt = endAt.toISOString();
+        }
+      }
+    }
+  }
+}
 
 export function generateDailySlots(date, geysers, savedSlots = []) {
   const scheduleDate = new Date(date);
@@ -63,6 +137,7 @@ export function generateDailySlots(date, geysers, savedSlots = []) {
     }
   }
 
+  applyCleaningBreaks(slots);
   return slots;
 }
 

@@ -440,6 +440,16 @@ export function geyserState(slots, geyserId, now) {
   const current = mine.find((s) => new Date(s.startAt) <= now && now < new Date(s.endAt));
   const next = mine.find((s) => new Date(s.startAt) > now);
   if (current) {
+    if (current.status === "cleaning") {
+      return {
+        kind: "cleaning",
+        slot: current,
+        next,
+        until: new Date(current.endAt).getTime(),
+        total: new Date(current.endAt) - new Date(current.startAt),
+        elapsed: now - new Date(current.startAt)
+      };
+    }
     const used = current.status === "checked_in";
     const waiting = current.status === "booked";
     return {
@@ -548,6 +558,7 @@ export const STATE_LABEL = {
   in_use: "In use now",
   held: "Awaiting check-in",
   running: "Unreserved window",
+  cleaning: "Cleaning break",
   idle: "Ready",
   closed: "Closed for today"
 };

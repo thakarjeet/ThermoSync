@@ -7,6 +7,7 @@ import {
   SLOT_DURATION_MINUTES,
   UPCOMING_WINDOW_SIZE
 } from "./schedule.js";
+import { getCleaningBreaks } from "./schedule.js";
 
 const geysers = [
   { id: "wing-a" },
@@ -91,4 +92,27 @@ test("shows ten upcoming sessions and advances the window after the first ends",
   assert.equal(afterFirstEnds.length, UPCOMING_WINDOW_SIZE);
   assert.equal(afterFirstEnds[0].id, slots[1].id);
   assert.equal(afterFirstEnds.at(-1).id, slots[10].id);
+});
+
+test("adds two 30-minute cleaning breaks near 10 AM and 3 PM", () => {
+  const date = new Date(2026, 11, 17, 12);
+  const slots = generateDailySlots(date, [geysers[0]]);
+  const breaks = getCleaningBreaks(slots, geysers[0].id);
+
+  assert.equal(breaks.length, 2);
+
+  for (const breakItem of breaks) {
+    const start = new Date(breakItem.startAt);
+    const end = new Date(breakItem.endAt);
+    assert.equal((end - start) / 60000, 30);
+  }
+
+  const morning = breaks[0];
+  const afternoon = breaks[1];
+  assert.equal(new Date(morning.startAt).getHours(), 10);
+  assert.equal(new Date(afternoon.startAt).getHours(), 14);
+  assert.equal(
+    slots.filter((slot) => slot.status === "cleaning").length,
+    4
+  );
 });
