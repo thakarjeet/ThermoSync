@@ -309,7 +309,8 @@ export default function App() {
               busy={busySlot} onCancel={rowProps.onCancel} onCheckIn={openCheckIn} onCalendar={downloadCalendarEvent}
               onCopy={copyPin} onBook={() => goView("book")} />
           )}
-          {view === "insights" && <Insights slots={slots} geysers={GEYSERS} selected={selectedGeyser} now={clock} health={health} />}
+          {view === "insights" && <Insights slots={slots} geysers={GEYSERS} selected={selectedGeyser} now={clock} health={health}
+            residentId={residentId} ownedBookings={ownedBookings} />}
           {view === "lab" && (
             <DemoLab health={health} online={backendOnline} busy={busySlot === "seed" || busySlot === "reset"}
               onSeed={() => handleAction("seed", { id: null, bookingCode: null })}

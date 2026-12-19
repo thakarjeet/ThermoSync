@@ -83,6 +83,21 @@ export function LiveCard({ geyser, state, now, smart, nextOpen, onBook, busy, li
             <span className="chip"><Droplets size={11} /> {REHEAT_COOLDOWN_MINUTES_VALUE} min reheat</span>
           </div>
           <span className="temp"><Droplets size={15} /> {geyser.temp}°C · demo reading</span>
+          <div className={`geyser-showcase ${hot ? "active" : ""}`} aria-label={`${geyser.name} live geyser showcase`}>
+            <div className="geyser-unit">
+              <i className="geyser-glow" />
+              <i className="geyser-tank" />
+              <i className="geyser-pipe" />
+              <i className="geyser-drop drop-1" />
+              <i className="geyser-drop drop-2" />
+              <i className="geyser-drop drop-3" />
+            </div>
+            <div className="geyser-heat">
+              <span />
+              <span />
+              <span />
+            </div>
+          </div>
           {state.next && <p className="sub" style={{ margin: 0 }}>Next session starts at <b className="mono">{formatTime(state.next.startAt)}</b></p>}
         </div>
       </section>

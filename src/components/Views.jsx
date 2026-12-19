@@ -1,7 +1,7 @@
-import { CalendarPlus, Hourglass, Sparkles, Ticket, Trash2, Users } from "lucide-react";
+import { CalendarPlus, Clock3, Droplets, Hourglass, Sparkles, Target, Ticket, Trash2, UserRound, Users } from "lucide-react";
 import {
   CHECK_IN_GRACE_MINUTES, MAX_BOOKINGS_PER_DAY, WAITLIST_CHECK_IN_MINUTES, REHEAT_COOLDOWN_MINUTES_VALUE,
-  demandByHour, formatCountdown, formatTime, geyserStats, isOwned, quietestSlot, relativeTime, waitlistPosition
+  dailyBookingCount, demandByHour, formatCountdown, formatTime, geyserStats, isOwned, quietestSlot, relativeTime, waitlistPosition
 } from "../engine.js";
 import { Pin } from "./BookView.jsx";
 
@@ -93,15 +93,83 @@ export function Reservations({ slots, ownedBookings, residentId, now, geysers, b
   );
 }
 
-export function Insights({ slots, geysers, selected, now, health }) {
+export function Insights({ slots, geysers, selected, now, health, residentId, ownedBookings }) {
   const g = geysers.find((x) => x.id === selected);
   const stats = geyserStats(slots, selected, now);
   const hours = demandByHour(slots, selected);
   const smart = quietestSlot(slots, selected, now, 24 * 3600000);
   const nowHour = new Date(now).getHours();
   const rules = health?.rules;
+  const personalActive = slots
+    .filter((slot) => new Date(slot.endAt).getTime() > now && isOwned(slot, ownedBookings))
+    .sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
+  const personalWaiting = slots
+    .filter((slot) => slot.status === "booked" && new Date(slot.endAt).getTime() > now && waitlistPosition(slot, residentId) >= 0)
+    .sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
+  const personalCompleted = slots.filter((slot) =>
+    slot.status === "completed" &&
+    (slot.bookingHistory || []).some((booking) => booking.studentId === residentId)
+  ).length;
+  const personalMissed = slots.filter((slot) =>
+    slot.status === "missed" &&
+    (slot.bookingHistory || []).some((booking) => booking.studentId === residentId)
+  ).length;
+  const usedToday = dailyBookingCount(slots, residentId, new Date(now));
+  const remainingToday = Math.max(0, MAX_BOOKINGS_PER_DAY - usedToday);
+  const nextPersonal = personalActive[0] || personalWaiting[0];
+  const personalStatus = remainingToday === 0
+    ? "Your daily booking allowance is complete."
+    : remainingToday === 1
+      ? "You have one session remaining today."
+      : "You have two sessions available today.";
+  const personalMessage = personalMissed > 0
+    ? `${personalMissed} missed ${personalMissed === 1 ? "check-in" : "check-ins"}; check in within 3 minutes to protect your next reservation.`
+    : nextPersonal
+      ? `Your next ${personalWaiting.includes(nextPersonal) ? "waitlist offer" : "session"} is at ${formatTime(nextPersonal.startAt)}.`
+      : "No reservations yet. A smart pick is ready when you are.";
   return (
     <>
+      <section className="card personal-insights" aria-labelledby="personal-insights-title">
+        <div className="card-head">
+          <div>
+            <p className="eyebrow"><UserRound size={12} className="inl" /> Personal insights</p>
+            <h2 className="h2" id="personal-insights-title">Your hot-water plan</h2>
+          </div>
+          <span className="chip mine">Resident {residentId.slice(0, 6).toUpperCase()}</span>
+        </div>
+        <div className="personal-grid">
+          <article className="personal-primary">
+            <div className="personal-icon"><Sparkles size={18} /></div>
+            <div>
+              <small>Right now</small>
+              <h3>{personalStatus}</h3>
+              <p>{personalMessage}</p>
+            </div>
+          </article>
+          <article className="personal-metric">
+            <Clock3 size={16} />
+            <div><small>Booked today</small><b>{usedToday}/{MAX_BOOKINGS_PER_DAY}</b></div>
+          </article>
+          <article className="personal-metric">
+            <Ticket size={16} />
+            <div><small>Upcoming</small><b>{personalActive.length}</b></div>
+          </article>
+          <article className="personal-metric">
+            <Hourglass size={16} />
+            <div><small>Waitlist</small><b>{personalWaiting.length}</b></div>
+          </article>
+          <article className="personal-metric">
+            <Droplets size={16} />
+            <div><small>Completed</small><b>{personalCompleted}</b></div>
+          </article>
+        </div>
+        {smart && (
+          <div className="personal-recommendation">
+            <Target size={16} />
+            <span><b>Best next choice:</b> {formatTime(smart.slot.startAt)} on {geysers.find((x) => x.id === smart.slot.geyserId)?.name} — this is the quietest nearby option.</span>
+          </div>
+        )}
+      </section>
       <div className="stats">
         {[
           ["Open sessions", stats.open, "still bookable today"],
