@@ -173,7 +173,16 @@ class FileStore(MemoryStore):
                 temporary.write(payload)
                 temporary.flush()
                 os.fsync(temporary.fileno())
-            os.replace(temporary_path, self.path)
+            try:
+                os.replace(temporary_path, self.path)
+            except PermissionError:
+                # Windows may reject replacing an existing file even when the
+                # directory permits it. Write the finalized payload directly.
+                with self.path.open("w", encoding="utf-8") as destination:
+                    destination.write(payload)
+                    destination.flush()
+                    os.fsync(destination.fileno())
+                temporary_path.unlink(missing_ok=True)
         except OSError as error:
             if temporary_path and temporary_path.exists():
                 try:

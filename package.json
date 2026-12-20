@@ -4,7 +4,7 @@
   "version": "2.2.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "api": "docker compose up -d dynamodb-local && cd backend && sam build && sam local start-api --env-vars env.local.json --docker-network thermosync",
