@@ -48,6 +48,7 @@ function postJson(pathname) {
 async function startApi() {
   if (await checkApi()) {
     console.log("[ThermoSync] Local API already running on port 3001.");
+    await postJson("/api/demo/bootstrap");
     return;
   }
 

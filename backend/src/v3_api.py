@@ -22,7 +22,7 @@ if __package__:
         password_digest,
         verify_password,
     )
-    from .store import StoreConflict
+    from .store import StoreConflict, StoreError
 else:
     from scheduling import generate_daily_slots
     from security import (
@@ -35,7 +35,7 @@ else:
         password_digest,
         verify_password,
     )
-    from store import StoreConflict
+    from store import StoreConflict, StoreError
 
 
 class ApiError(Exception):
@@ -2398,5 +2398,13 @@ def handler(event, store):
             {
                 "message": "Someone else just updated this session. Refreshing...",
                 "code": "conflict",
+            },
+        )
+    except StoreError as error:
+        return _response(
+            500,
+            {
+                "message": "The API storage could not persist this change. Check DynamoDB Local or restart the local API.",
+                "code": "storage_error",
             },
         )
