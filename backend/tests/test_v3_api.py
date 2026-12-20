@@ -328,7 +328,7 @@ class V3ApiTests(unittest.TestCase):
             },
         )
         token = f"{created_user['userId']}.{created_user['token']}"
-        today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+        today = FixedDateTime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
         status, first_day, first_response = self.request(
             "GET",
             "/api/bathrooms/bath_a1/slots",
@@ -827,7 +827,7 @@ class V3ApiTests(unittest.TestCase):
             },
         )
         owner_token = f"{owner['userId']}.{owner['token']}"
-        today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+        today = FixedDateTime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
         _, day, _ = self.request(
             "GET",
             "/api/bathrooms/bath_a1/slots",
@@ -1160,7 +1160,7 @@ class V3ApiTests(unittest.TestCase):
         _, organizer, _ = self.signup()
         token = f"{organizer['organizerId']}.{organizer['token']}"
         hostel_id = self.add_published_hostel(organizer["college"]["id"])
-        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        now = FixedDateTime.now(ZoneInfo("Asia/Kolkata"))
         start = now + timedelta(minutes=10)
         end = start + timedelta(minutes=20)
         bathroom_id = "bath_a1"
