@@ -2408,3 +2408,12 @@ def handler(event, store):
                 "code": "storage_error",
             },
         )
+    except Exception as error:
+        message = str(error).strip() or "The API encountered an unexpected server error."
+        return _response(
+            500,
+            {
+                "message": f"Internal server error: {message}",
+                "code": "internal_error",
+            },
+        )

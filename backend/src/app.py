@@ -644,6 +644,15 @@ def handler(event, _context):
             )
     except ApiError as error:
         return _response(error.status_code, {"message": error.message})
+    except Exception as error:
+        message = str(error).strip() or "The API encountered an unexpected server error."
+        return _response(
+            500,
+            {
+                "message": f"Internal server error: {message}",
+                "code": "internal_error",
+            },
+        )
     except (json.JSONDecodeError, AttributeError, TypeError):
         return _response(400, {"message": "The request body is not valid JSON."})
 

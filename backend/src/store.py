@@ -217,11 +217,22 @@ class FileStore(MemoryStore):
 class DynamoStore(Store):
     def __init__(self, table_name, endpoint_url=None, region_name=None):
         import boto3
+        import os
+
+        local_credentials = {}
+        if endpoint_url:
+            local_credentials = {
+                "aws_access_key_id": os.getenv("AWS_ACCESS_KEY_ID", "local"),
+                "aws_secret_access_key": os.getenv(
+                    "AWS_SECRET_ACCESS_KEY", "local"
+                ),
+            }
 
         resource = boto3.resource(
             "dynamodb",
             endpoint_url=endpoint_url,
-            region_name=region_name,
+            region_name=region_name or os.getenv("AWS_REGION") or "ap-south-1",
+            **local_credentials,
         )
         self.table = resource.Table(table_name)
         self.client = self.table.meta.client
