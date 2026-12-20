@@ -434,9 +434,16 @@ def create_store(mode=None, file_path=None, table_name=None, endpoint_url=None):
         configured_table = table_name or os.getenv("THERMOSYNC_TABLE", "").strip()
         if not configured_table:
             raise ValueError("THERMOSYNC_TABLE is required when using DynamoDB.")
+        configured_endpoint = (
+            endpoint_url
+            or os.getenv("DYNAMODB_ENDPOINT", "").strip()
+            or os.getenv("THERMOSYNC_DYNAMODB_ENDPOINT", "").strip()
+        )
+        if not configured_endpoint:
+            configured_endpoint = "http://dynamodb-local:8000"
         return DynamoStore(
             configured_table,
-            endpoint_url=endpoint_url or os.getenv("DYNAMODB_ENDPOINT") or None,
+            endpoint_url=configured_endpoint,
             region_name=os.getenv("AWS_REGION"),
         )
     raise ValueError(f"Unknown THERMOSYNC_STORE backend: {mode}")

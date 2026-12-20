@@ -27,6 +27,10 @@ Parameters:
     Default: "false"
     AllowedValues: ["true", "false"]
     Description: Enable the /seed and /reset demo endpoints. Set to false for a real deployment.
+  DynamoDbEndpoint:
+    Type: String
+    Default: ""
+    Description: Optional DynamoDB endpoint override for local development.
 
 Rules:
   ProductionRequiresConfiguredSecrets:
@@ -112,6 +116,7 @@ Resources:
           THERMOSYNC_DEMO_TOOLS: !Ref DemoTools
           THERMOSYNC_STORE: dynamodb
           THERMOSYNC_TABLE: !Ref StateTable
+          DYNAMODB_ENDPOINT: !Ref DynamoDbEndpoint
           THERMOSYNC_AUTH_SECRET: !Ref AuthSecret
           THERMOSYNC_ALLOWED_ORIGIN: !Ref AllowedOrigin
       Policies:

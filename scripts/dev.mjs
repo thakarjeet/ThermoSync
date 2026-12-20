@@ -11,7 +11,7 @@ function checkApi() {
   return new Promise((resolve) => {
     const request = http.get("http://127.0.0.1:3001/api/status", (response) => {
       response.resume();
-      resolve(response.statusCode > 0);
+      resolve(response.statusCode === 200);
     });
     request.setTimeout(500, () => {
       request.destroy();
@@ -50,6 +50,25 @@ async function startApi() {
     console.log("[ThermoSync] Local API already running on port 3001.");
     await postJson("/api/demo/bootstrap");
     return;
+  }
+
+  if (process.platform === "win32") {
+    const stopCommand =
+      "$listeners = Get-NetTCPConnection -LocalPort 3001 -State Listen -ErrorAction SilentlyContinue;" +
+      "foreach ($listener in $listeners) {" +
+      " $processId = $listener.OwningProcess;" +
+      " if ($processId -gt 0) { Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue }" +
+      "}";
+    await new Promise((resolve) => {
+      const cleaner = spawn("powershell.exe", ["-NoProfile", "-Command", stopCommand], {
+        cwd: repoRoot,
+        stdio: "ignore",
+        windowsHide: true
+      });
+      cleaner.once("exit", () => resolve());
+      cleaner.once("error", () => resolve());
+    });
+    await new Promise((resolve) => setTimeout(resolve, 750));
   }
 
   const candidates =
